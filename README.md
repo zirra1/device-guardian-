@@ -94,8 +94,8 @@ device-guardian/
 ├── src/
 │   ├── server.js            # Entry point: starts the HTTP server
 │   ├── app.js               # Builds the Express app (separate so tests can import it)
-│   ├── config/              # Reads and validates environment variables
-│   ├── middleware/          # requireUser, requireDevice, error handler, rate limits
+│   ├── config/              # env.js (validated env vars), database.js (shared Prisma client)
+│   ├── middleware/          # error handler, 404 handler; later requireUser, requireDevice, rate limits
 │   ├── routes/              # URL → controller mapping (auth, devices, agent)
 │   ├── controllers/         # Parse request, call service, shape response
 │   ├── services/            # Business logic + database access (no Express here)
@@ -145,8 +145,12 @@ npm install
 cp .env.example .env        # then edit the values
 npm run db:migrate          # apply migrations + generate the Prisma client
 npm run dev                 # start with auto-reload on http://localhost:3000
-npm test
+npm test                    # needs PostgreSQL running (tests hit the real DB)
 ```
+
+If a required variable is missing or malformed, the server refuses to start and
+lists which ones are wrong. `GET /health` returns `200` when the API and
+database are up, `503` if the database is unreachable.
 
 ## Roadmap
 

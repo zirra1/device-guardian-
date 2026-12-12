@@ -1,0 +1,27 @@
+import { createApp } from "./app.js";
+import { env } from "./config/env.js";
+import { prisma } from "./config/database.js";
+
+const app = createApp();
+
+const server = app.listen(env.PORT, () => {
+  console.log(`Device Guardian API listening on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+});
+
+// Graceful shutdown: stop accepting new connections, let in-flight requests
+// finish, close the database pool, then exit. Hosting platforms send SIGTERM
+// before stopping a container; Ctrl+C sends SIGINT.
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`${signal} received, shutting down...`);
+  const forceExit = setTimeout(() => process.exit(1), 10_000).unref();
+  server.close(async () => {
+    await prisma.$disconnect();
+    clearTimeout(forceExit);
+    process.exit(0);
+  });
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
