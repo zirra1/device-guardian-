@@ -7,7 +7,7 @@
     "dev": "node --watch --env-file=.env src/server.js",
     "start": "node src/server.js",
     "test": "vitest run",
-    "db:migrate": "prisma migrate dev",
+    "db:migrate": "prisma migrate dev && prisma generate",
     "db:generate": "prisma generate",
     "db:studio": "prisma studio"
   },

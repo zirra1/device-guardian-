@@ -1,0 +1,127 @@
+// Device Guardian database schema.
+// Models use camelCase in JavaScript; @map/@@map store them as snake_case in PostgreSQL.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────── Enums ─────────────
+
+enum Platform {
+  ANDROID
+  WINDOWS
+  MACOS
+  LINUX
+}
+
+enum CommandType {
+  LOCATE
+  LOCK
+  ALARM
+  WIPE
+  LOST_MODE_ON
+  LOST_MODE_OFF
+}
+
+enum CommandStatus {
+  PENDING // queued, not yet picked up by the device
+  DELIVERED // device fetched it
+  SUCCEEDED // device reported success
+  FAILED // device reported failure
+  EXPIRED // not picked up before expiresAt
+  CANCELLED // owner withdrew it before delivery
+}
+
+enum EventType {
+  USER_SIGNED_UP
+  LOGIN_SUCCEEDED
+  LOGIN_FAILED
+  MFA_ENABLED
+  DEVICE_ENROLLED
+  DEVICE_REVOKED
+  COMMAND_QUEUED
+  COMMAND_DELIVERED
+  COMMAND_COMPLETED
+  LOCATION_REPORTED
+}
+
+// ───────────── Models ─────────────
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique // stored lowercased
+  passwordHash String   @map("password_hash")
+  totpSecret   String?  @map("totp_secret") // AES-256-GCM encrypted; null until 2FA setup
+  totpEnabled  Boolean  @default(false) @map("totp_enabled")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  devices Device[]
+  events  Event[]
+
+  @@map("users")
+}
+
+model Device {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  name       String
+  platform   Platform
+  tokenHash  String    @unique @map("token_hash") // SHA-256 of the device token; raw token shown once
+  lostMode   Boolean   @default(false) @map("lost_mode")
+  lastSeenAt DateTime? @map("last_seen_at")
+  enrolledAt DateTime  @default(now()) @map("enrolled_at")
+  revokedAt  DateTime? @map("revoked_at") // set instead of deleting, so history is kept
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  commands Command[]
+  events   Event[]
+
+  @@index([userId])
+  @@map("devices")
+}
+
+model Command {
+  id          String        @id @default(uuid()) @db.Uuid
+  deviceId    String        @map("device_id") @db.Uuid
+  type        CommandType
+  payload     Json? // e.g. { "message": "Call 555-0100" } for LOCK
+  status      CommandStatus @default(PENDING)
+  result      Json? // what the device reported back
+  createdAt   DateTime      @default(now()) @map("created_at")
+  deliveredAt DateTime?     @map("delivered_at")
+  completedAt DateTime?     @map("completed_at")
+  expiresAt   DateTime      @map("expires_at")
+
+  device Device  @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  events Event[]
+
+  @@index([deviceId, status]) // the agent's "give me my pending commands" query
+  @@map("commands")
+}
+
+model Event {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  deviceId  String?   @map("device_id") @db.Uuid
+  commandId String?   @map("command_id") @db.Uuid
+  type      EventType
+  data      Json?
+  ip        String?
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device  Device?  @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  command Command? @relation(fields: [commandId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([deviceId, createdAt])
+  @@map("events")
+}

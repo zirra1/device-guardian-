@@ -54,14 +54,19 @@ for laptops) can be added later without changing the data model.
 | Hardening          | helmet, express-rate-limit     | Secure HTTP headers; throttle brute-force on login/2FA |
 | Tests              | vitest + supertest             | Fast runner; supertest calls routes without opening a port |
 
-## Data model (planned)
+## Data model
+
+Defined in [`prisma/schema.prisma`](prisma/schema.prisma). Tables and columns are snake_case in PostgreSQL.
 
 | Table      | Key fields |
 |------------|------------|
 | `users`    | id, email (unique), passwordHash, totpSecret (encrypted), totpEnabled, createdAt |
-| `devices`  | id, userId → users, name, platform (`ANDROID`/`WINDOWS`/`MACOS`/`LINUX`), tokenHash, lostMode, lastSeenAt, enrolledAt |
-| `commands` | id, deviceId → devices, type (`LOCATE`/`LOCK`/`ALARM`/`WIPE`/`LOST_MODE_ON`/`LOST_MODE_OFF`), payload (JSON), status (`PENDING`/`DELIVERED`/`SUCCEEDED`/`FAILED`/`EXPIRED`), result (JSON), createdAt, deliveredAt, completedAt, expiresAt |
-| `events`   | id, userId, deviceId?, type, data (JSON), ip, createdAt |
+| `devices`  | id, userId → users, name, platform (`ANDROID`/`WINDOWS`/`MACOS`/`LINUX`), tokenHash (unique), lostMode, lastSeenAt, enrolledAt, revokedAt |
+| `commands` | id, deviceId → devices, type (`LOCATE`/`LOCK`/`ALARM`/`WIPE`/`LOST_MODE_ON`/`LOST_MODE_OFF`), payload (JSON), status (`PENDING`/`DELIVERED`/`SUCCEEDED`/`FAILED`/`EXPIRED`/`CANCELLED`), result (JSON), createdAt, deliveredAt, completedAt, expiresAt |
+| `events`   | id, userId, deviceId?, commandId?, type, data (JSON), ip, createdAt |
+
+Deleting a user cascades to their devices, commands and events. Devices are normally
+*revoked* (`revokedAt`) rather than deleted, so their history stays.
 
 ## Security decisions
 
@@ -83,7 +88,9 @@ for laptops) can be added later without changing the data model.
 ```
 device-guardian/
 ├── prisma/
-│   └── schema.prisma        # Database schema: tables, enums, relations
+│   ├── schema.prisma        # Database schema: tables, enums, relations
+│   └── migrations/          # Generated SQL migrations (committed)
+├── prisma.config.js         # Prisma CLI config: schema path, DB URL from .env
 ├── src/
 │   ├── server.js            # Entry point: starts the HTTP server
 │   ├── app.js               # Builds the Express app (separate so tests can import it)
@@ -92,7 +99,8 @@ device-guardian/
 │   ├── routes/              # URL → controller mapping (auth, devices, agent)
 │   ├── controllers/         # Parse request, call service, shape response
 │   ├── services/            # Business logic + database access (no Express here)
-│   └── utils/               # Crypto helpers, token helpers
+│   ├── utils/               # Crypto helpers, token helpers
+│   └── generated/prisma/    # Generated Prisma client (git-ignored; `npm run db:generate`)
 ├── tests/                   # vitest + supertest API tests
 ├── .env.example             # Template for required environment variables
 └── package.json
@@ -135,7 +143,7 @@ Prerequisites: Node.js 22+, PostgreSQL 14+.
 ```bash
 npm install
 cp .env.example .env        # then edit the values
-npm run db:migrate          # create tables
+npm run db:migrate          # apply migrations + generate the Prisma client
 npm run dev                 # start with auto-reload on http://localhost:3000
 npm test
 ```
@@ -149,6 +157,9 @@ npm test
 - **Phase 5:** push delivery, lost-mode tracking cadence, notifications
 
 ## Known notes
+
+- The Prisma 7 client is generated as TypeScript. Node 22 runs it directly via
+  built-in type stripping, so no build step is needed.
 
 - `npm audit` flags a high-severity ReDoS in `effect`, a dependency of the
   **Prisma CLI's** config loader (dev-time only, not shipped in the server). The
