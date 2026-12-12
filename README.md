@@ -1,0 +1,155 @@
+# Device Guardian
+
+A consent-based anti-theft system for **devices you own**. A central backend acts
+as the hub: a web dashboard and device agents (Android, laptop) all talk to it.
+From the dashboard you can locate, lock, sound an alarm on, wipe, and track your
+devices, and switch a device into **lost mode** for heavier tracking.
+
+> **Consent model.** A device only joins your account when *you* install the
+> agent on it and enroll it while signed in. The backend never targets a device
+> that wasn't explicitly enrolled by its owner, and every command is recorded in
+> an audit log.
+
+This repository is **Phase 1: the backend and authentication.**
+
+---
+
+## Architecture
+
+```
+ ┌──────────────┐        HTTPS + user JWT         ┌──────────────────────┐
+ │ Web dashboard│ ──────────────────────────────▶ │                      │
+ └──────────────┘                                 │   Device Guardian    │
+                                                  │   backend (Express)  │──▶ PostgreSQL
+ ┌──────────────┐   HTTPS + device token (poll)   │                      │    (via Prisma)
+ │ Device agent │ ──────────────────────────────▶ │                      │
+ │ Android/PC   │ ◀── pending commands ────────── │                      │
+ └──────────────┘ ─── command results ──────────▶ └──────────────────────┘
+```
+
+- **Users** authenticate with email + password + a TOTP code (two-factor).
+- **Devices** authenticate with their own per-device secret token, issued once at
+  enrollment. A device token can only read/answer *that device's* commands.
+  It can never act as the user.
+- **Commands** are a queue: the dashboard inserts `PENDING` rows; the agent polls,
+  marks them `DELIVERED`, executes them, and posts back `SUCCEEDED`/`FAILED`.
+- **Events** are an append-only activity log (logins, enrollments, commands
+  sent, results, location reports).
+
+Polling is deliberately simple for Phase 1. Push (FCM for Android, WebSockets
+for laptops) can be added later without changing the data model.
+
+## Tech stack
+
+| Concern            | Choice                         | Why |
+|--------------------|--------------------------------|-----|
+| Runtime            | Node.js 22 (ES modules)        | Built-in `--watch` and `--env-file`, so no nodemon/dotenv needed in dev |
+| HTTP framework     | Express 5                      | Minimal, well documented; v5 forwards errors from `async` handlers automatically |
+| Database           | PostgreSQL                     | Relational data (users → devices → commands), strong constraints, JSON columns for payloads |
+| ORM                | Prisma 7 + `@prisma/adapter-pg`| Typed queries, a readable schema file, versioned migrations |
+| Password hashing   | bcrypt (cost 12)               | Slow on purpose, salted per password |
+| Session tokens     | JWT (`jsonwebtoken`)           | Stateless, short-lived (15 min) access tokens |
+| Two-factor         | TOTP (`otplib`) + `qrcode`     | Works with any authenticator app; no SMS costs or SIM-swap risk |
+| Validation         | zod                            | Rejects malformed input at the edge with clear errors |
+| Hardening          | helmet, express-rate-limit     | Secure HTTP headers; throttle brute-force on login/2FA |
+| Tests              | vitest + supertest             | Fast runner; supertest calls routes without opening a port |
+
+## Data model (planned)
+
+| Table      | Key fields |
+|------------|------------|
+| `users`    | id, email (unique), passwordHash, totpSecret (encrypted), totpEnabled, createdAt |
+| `devices`  | id, userId → users, name, platform (`ANDROID`/`WINDOWS`/`MACOS`/`LINUX`), tokenHash, lostMode, lastSeenAt, enrolledAt |
+| `commands` | id, deviceId → devices, type (`LOCATE`/`LOCK`/`ALARM`/`WIPE`/`LOST_MODE_ON`/`LOST_MODE_OFF`), payload (JSON), status (`PENDING`/`DELIVERED`/`SUCCEEDED`/`FAILED`/`EXPIRED`), result (JSON), createdAt, deliveredAt, completedAt, expiresAt |
+| `events`   | id, userId, deviceId?, type, data (JSON), ip, createdAt |
+
+## Security decisions
+
+- **Device tokens are stored hashed** (SHA-256), like passwords. A database leak
+  doesn't let anyone impersonate your devices.
+- **TOTP secrets are encrypted at rest** (AES-256-GCM, key from `TOTP_ENCRYPTION_KEY`).
+- **Login is two-step**: a correct password returns a short-lived `mfaToken`
+  that is only valid for the 2FA endpoint. The real access token is issued
+  only after a valid TOTP code.
+- **Every query is scoped to the authenticated owner**, so user A can never see
+  or command user B's device, even by guessing IDs.
+- **`WIPE` requires re-confirmation** (a fresh TOTP code in the request) because
+  it's irreversible.
+- **Commands expire** so a stale command doesn't fire weeks later.
+- Login and 2FA endpoints are **rate-limited**.
+
+## Project structure
+
+```
+device-guardian/
+├── prisma/
+│   └── schema.prisma        # Database schema: tables, enums, relations
+├── src/
+│   ├── server.js            # Entry point: starts the HTTP server
+│   ├── app.js               # Builds the Express app (separate so tests can import it)
+│   ├── config/              # Reads and validates environment variables
+│   ├── middleware/          # requireUser, requireDevice, error handler, rate limits
+│   ├── routes/              # URL → controller mapping (auth, devices, agent)
+│   ├── controllers/         # Parse request, call service, shape response
+│   ├── services/            # Business logic + database access (no Express here)
+│   └── utils/               # Crypto helpers, token helpers
+├── tests/                   # vitest + supertest API tests
+├── .env.example             # Template for required environment variables
+└── package.json
+```
+
+The **routes → controllers → services** split keeps HTTP concerns separate from
+business rules, so the same service functions can later back a WebSocket or job
+queue without rewriting them.
+
+## API (planned for Phase 1)
+
+**Auth** (`/api/auth`)
+| Method | Path              | Auth          | Purpose |
+|--------|-------------------|---------------|---------|
+| POST   | `/signup`         | none          | Create account |
+| POST   | `/login`          | none          | Check password → `mfaToken` (or access token if 2FA not yet set up) |
+| POST   | `/login/verify`   | mfaToken      | Check TOTP code → access token |
+| POST   | `/2fa/setup`      | user JWT      | Generate TOTP secret + QR code |
+| POST   | `/2fa/enable`     | user JWT      | Confirm first code to turn 2FA on |
+
+**Devices** (`/api/devices`, used by the dashboard)
+| Method | Path                    | Auth     | Purpose |
+|--------|-------------------------|----------|---------|
+| POST   | `/`                     | user JWT | Enroll a device → returns its device token **once** |
+| GET    | `/`                     | user JWT | List my devices |
+| POST   | `/:id/commands`         | user JWT | Queue a command for one of my devices |
+| GET    | `/:id/commands`         | user JWT | Command history |
+| GET    | `/:id/events`           | user JWT | Activity log |
+
+**Agent** (`/api/agent`, used by the device itself)
+| Method | Path                     | Auth         | Purpose |
+|--------|--------------------------|--------------|---------|
+| GET    | `/commands`              | device token | Fetch pending commands (marks them delivered) |
+| POST   | `/commands/:id/result`   | device token | Report success/failure + result data |
+
+## Getting started
+
+Prerequisites: Node.js 22+, PostgreSQL 14+.
+
+```bash
+npm install
+cp .env.example .env        # then edit the values
+npm run db:migrate          # create tables
+npm run dev                 # start with auto-reload on http://localhost:3000
+npm test
+```
+
+## Roadmap
+
+- **Phase 1:** backend, auth, 2FA, device enrollment, command queue *(this repo)*
+- **Phase 2:** web dashboard
+- **Phase 3:** Android agent
+- **Phase 4:** laptop agent (Windows/macOS/Linux)
+- **Phase 5:** push delivery, lost-mode tracking cadence, notifications
+
+## Known notes
+
+- `npm audit` flags a high-severity ReDoS in `effect`, a dependency of the
+  **Prisma CLI's** config loader (dev-time only, not shipped in the server). The
+  suggested fix downgrades Prisma to v6, so it's tracked rather than forced.

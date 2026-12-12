@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Secrets — never commit real environment files
+.env
+.env.*
+!.env.example
+
+# Generated Prisma client
+src/generated/
+
+# Logs, coverage, OS/editor files
+*.log
+coverage/
+.DS_Store
+.vscode/
+.idea/
