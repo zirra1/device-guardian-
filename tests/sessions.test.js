@@ -38,7 +38,9 @@ describe("changing the password (2FA account)", () => {
     });
     expect(res.status).toBe(200);
 
-    expect((await o.api.get("/api/auth/me")).status).toBe(401); // caller's old token
+    const stale = await o.api.get("/api/auth/me");
+    expect(stale.status).toBe(401); // caller's old token
+    expect(stale.body.error.code).toBe("SESSION_INVALID");
     expect((await laptop.get("/api/auth/me")).status).toBe(401); // other session
     const finish = await req().post("/api/auth/login/verify").send({ mfaToken: pending.mfaToken, code: await nextCode(o.secret) });
     expect(finish.status).toBe(401); // half-finished login

@@ -12,6 +12,7 @@ describe("2FA gate on device routes", () => {
     const res = await as(body.accessToken).get("/api/devices");
     expect(res.status).toBe(403);
     expect(res.body.error.message).toMatch(/enable two-factor/i);
+    expect(res.body.error.code).toBe("MFA_NOT_ENABLED");
   });
 
   it("refuses a token from before 2FA was switched on", async () => {
@@ -19,6 +20,7 @@ describe("2FA gate on device routes", () => {
     const res = await as(o.oldToken).get("/api/devices");
     expect(res.status).toBe(403);
     expect(res.body.error.message).toMatch(/log in again/i);
+    expect(res.body.error.code).toBe("MFA_SESSION_REQUIRED");
   });
 
   it("allows a session that used 2FA", async () => {
@@ -87,7 +89,9 @@ describe("sending commands", () => {
     const path = `/api/devices/${device.id}/commands`;
 
     expect((await o.api.post(path, { type: "WIPE" })).status).toBe(400);
-    expect((await o.api.post(path, { type: "WIPE", code: "000000" })).status).toBe(401);
+    const wrong = await o.api.post(path, { type: "WIPE", code: "000000" });
+    expect(wrong.status).toBe(401);
+    expect(wrong.body.error.code).toBeUndefined(); // a wrong code must not look like "session ended"
     const ok = await o.api.post(path, { type: "WIPE", code: await nextCode(o.secret) });
     expect(ok.status).toBe(201);
   });
