@@ -131,13 +131,29 @@ Deleting a user cascades to their devices, commands and events. Devices are norm
 - **The dashboard** is served by the API itself (same origin), so there is no
   CORS to configure and the browser sends tokens only to your server. A strict
   Content-Security-Policy allows scripts and styles only from that origin (no
-  inline code), which blunts cross-site scripting. The access token is kept in
-  `sessionStorage`: it survives a page reload but is gone when the tab closes.
+  inline code), which blunts cross-site scripting. The access token is kept
+  only in the page's memory, never in `localStorage`/`sessionStorage`.
 - **Access tokens** are HS256 JWTs with fixed issuer/audience and a `typ` claim,
   valid 15 minutes. Each carries the user's `tokenVersion`; changing the
   password or "sign out everywhere" increments it, which instantly invalidates
   every existing token (and any half-finished 2FA login). Useful if a laptop
   that was logged in to the dashboard is stolen.
+- **Refresh tokens** keep a dashboard session going past those 15 minutes
+  without logging in again. A refresh token is a random value (only its
+  SHA-256 hash is stored) in a cookie that is:
+  `HttpOnly` (page scripts, and so XSS, can't read it), `SameSite=Strict` (never
+  sent on requests started by other sites, which stops CSRF), limited to
+  `Path=/api/auth`, and `Secure` (HTTPS only) in production.
+  - **Rotation**: each one works once; using it returns a new one.
+  - **Reuse detection**: if an already-used token comes back, someone has a
+    copy. The server can't tell the copy from the original, so it ends that
+    whole sign-in, logs `REFRESH_TOKEN_REUSED` and sends an urgent alert. Two
+    tabs refreshing at the same moment get a 30-second grace (an access token,
+    no new refresh token) instead of being treated as theft.
+  - **Lifetime**: a session ends after 7 days without use or 30 days after
+    sign-in (`REFRESH_TOKEN_IDLE_DAYS`, `REFRESH_TOKEN_MAX_DAYS`), and at once
+    on log out, "sign out everywhere" and password changes. Turning 2FA off
+    downgrades sessions that used it.
 
 ## Project structure
 
@@ -167,7 +183,7 @@ device-guardian/
 │   └── test/                # node:test unit tests (npm run agent:test)
 ├── dashboard/               # Phase 2: React web dashboard (its own package.json)
 │   ├── src/api.js           # fetch wrapper: adds the token, turns errors into ApiError
-│   ├── src/auth.jsx         # Login state (sessionStorage), auto sign-out on expired sessions
+│   ├── src/auth.jsx         # Login state: access token in memory, renewed with the refresh cookie
 │   ├── src/pages/           # Login, Signup, Setup2fa, Devices, DeviceDetail, Activity, Account
 │   ├── src/components/      # Layout + small shared UI pieces (dialogs, badges, fields)
 │   └── dist/                # Production build (git-ignored; `npm run dashboard:build`)
@@ -195,6 +211,8 @@ with 2FA).
 | POST   | `/login`          | none          | Check password → `mfaToken` if 2FA is on, otherwise an access token |
 | POST   | `/login/verify`   | mfaToken      | `code` (6 digits) or `recoveryCode` → access token |
 | GET    | `/me`             | user JWT      | Current user's profile |
+| POST   | `/refresh`        | refresh cookie | New access token, and a new refresh cookie (rotation) |
+| POST   | `/logout`         | refresh cookie | Ends this browser's session and clears the cookie |
 | POST   | `/password`       | user JWT      | `{ currentPassword, newPassword, code? }`; code required if 2FA is on. Ends all other sessions, returns a new token |
 | POST   | `/logout-all`     | user JWT      | Sign out everywhere: every existing token stops working |
 | POST   | `/2fa/setup`      | user JWT      | Generate TOTP secret + QR code |
@@ -308,8 +326,16 @@ dashboard's `index.html`, so links like `/devices/3` work on reload).
   2FA codes, sign-up attempts with your email) highlighted.
 - **Account**: change password, new recovery codes, sign out everywhere.
 
-Sessions last 15 minutes (the access-token lifetime); after that the
-dashboard sends you back to the login page with a message.
+You stay signed in while you use the dashboard, also after a reload or in a
+new tab, for up to 30 days (7 days if you don't use it). When an access token
+expires, the dashboard quietly gets a new one with the refresh cookie and
+repeats the request. **Log out** ends the session on that browser.
+
+The cookie is `Secure` (HTTPS only) when `NODE_ENV=production`. Browsers make
+an exception for `http://localhost` and `http://127.0.0.1`, so the Docker setup
+works as is. If you open a production server over plain http from another
+machine on your network, set `COOKIE_SECURE=false`, or better, put HTTPS in
+front of it.
 
 ## Android agent
 
@@ -670,10 +696,6 @@ image is ~460 MB instead of ~840 MB.
 - **Phase 5:** instant commands (long polling, optional FCM push), alerts, adaptive lost-mode schedule *(done)*
 
 ## Known notes
-
-- Dashboard sessions end after 15 minutes, even while you use them. Refresh
-  tokens (a longer-lived token that quietly gets a new access token) would fix
-  this; they were left out to keep the first version simple.
 
 - Rate-limit counters, alert throttling and the list of long-polling devices are
   in memory, which is fine for one server process. With several instances, move

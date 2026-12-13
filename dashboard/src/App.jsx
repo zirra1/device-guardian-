@@ -15,7 +15,8 @@ import Setup2fa from "./pages/Setup2fa.jsx";
 
 // Signed-in pages.
 function RequireAuth() {
-  const { token, user, loading } = useAuth();
+  const { token, user, loading, restoring } = useAuth();
+  if (restoring) return <Spinner />;
   if (!token) return <Navigate to="/login" replace />;
   if (loading || !user) return <Spinner />;
   return <Outlet />;
@@ -39,7 +40,8 @@ function RequireDeviceAccess() {
 
 // Login/sign-up pages: skip them if already signed in.
 function PublicOnly() {
-  const { token } = useAuth();
+  const { token, restoring } = useAuth();
+  if (restoring) return <Spinner />;
   return token ? <Navigate to="/" replace /> : <Outlet />;
 }
 
