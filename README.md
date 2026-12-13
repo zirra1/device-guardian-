@@ -10,8 +10,9 @@ devices, and switch a device into **lost mode** for heavier tracking.
 > that wasn't explicitly enrolled by its owner, and every command is recorded in
 > an audit log.
 
-This repository contains **Phase 1 (backend and authentication)** and
-**Phase 2 (the web dashboard)**. The device agents come next.
+This repository contains **Phase 1 (backend and authentication)**,
+**Phase 2 (the web dashboard)** and **Phase 3 (the Android agent)**. The laptop
+agent comes next.
 
 ---
 
@@ -156,6 +157,10 @@ device-guardian/
 │   ├── services/            # Business logic + database access (no Express here)
 │   ├── utils/               # Crypto helpers, token helpers
 │   └── generated/prisma/    # Generated Prisma client (git-ignored; `npm run db:generate`)
+├── android/                 # Phase 3: Android agent (Kotlin, built with Gradle)
+│   ├── app/src/main/        # The app: manifest, Kotlin code, layouts
+│   ├── app/src/test/        # Unit tests, plus a test against a live server
+│   └── scripts/live-test.mjs # Sets up that live test and checks what the server recorded
 ├── dashboard/               # Phase 2: React web dashboard (its own package.json)
 │   ├── src/api.js           # fetch wrapper: adds the token, turns errors into ApiError
 │   ├── src/auth.jsx         # Login state (sessionStorage), auto sign-out on expired sessions
@@ -232,6 +237,7 @@ finished. For `WIPE`, the agent should report `SUCCEEDED` just before wiping.
 **Agent** (`/api/agent`, used by the device itself, `Authorization: Bearer dg_...`)
 | Method | Path                            | Purpose |
 |--------|---------------------------------|---------|
+| GET    | `/me`                           | `{ device: { id, name, platform, lostMode }, lostModeSettings }`: checks the token at enrollment and restores lost mode after a reinstall |
 | GET    | `/commands`                     | Fetch pending (and timed-out) commands; marks them `DELIVERED`, oldest first |
 | POST   | `/commands/:commandId/result`   | `{ status: SUCCEEDED/FAILED, result?, location? }` |
 | POST   | `/location`                     | `{ latitude, longitude, accuracyMeters?, capturedAt? }`; **lost mode only** |
@@ -286,6 +292,119 @@ dashboard's `index.html`, so links like `/devices/3` work on reload).
 Sessions last 15 minutes (the access-token lifetime); after that the
 dashboard sends you back to the login page with a message.
 
+## Android agent
+
+The app in `android/` runs on the phone you want to protect (Android 8.0 or
+newer). It has one screen: enroll, see the status, and allow permissions.
+
+**What each command does on the phone**
+
+| Command | On the phone | Needs |
+|---------|--------------|-------|
+| `LOCATE` | Takes a fresh location fix (best of GPS and network, 30 s limit) and reports it with the battery level | Location, "Allow all the time" |
+| `ALARM` | Plays the alarm tone at full alarm volume, even on silent, with a Stop button in a notification. Reported straight away, then rings (at most 9 minutes) | — |
+| `LOCK` | Locks the screen at once; the message and phone number appear as a notification on the lock screen | Device admin |
+| `LOST_MODE_ON` | Shows "This phone is lost" with your message and number on the lock screen, and reports its location every `locationIntervalSeconds` | Location, notifications |
+| `LOST_MODE_OFF` | Removes the message and stops the reports | — |
+| `WIPE` | Factory reset | Device admin |
+
+If a feature's permission is missing, the command comes back `FAILED` with a
+clear code, such as `device_admin_not_active` or `background_location_not_allowed`,
+so the dashboard shows why.
+
+**How it works**
+
+- **Polling, every 15 minutes** (the shortest regular interval Android allows),
+  plus a quicker loop at the lost-mode interval while lost mode is on, and
+  "Check now" in the app. It uses Android's WorkManager, which survives
+  reboots and app updates and only runs when there is a network. A command
+  can therefore take up to about 15 minutes to arrive; instant delivery (push
+  notifications) is planned for Phase 5.
+- **Android may delay background work** on an idle phone (Doze). Setting the
+  app's battery use to "Unrestricted" helps. A stolen phone that is moving
+  isn't idle, so lost-mode reports keep coming.
+- **No Google Play services needed**: location comes from Android's own
+  LocationManager.
+- **Re-sent commands**: the app saves each report before sending it. If the
+  server re-sends a command whose report got lost, commands that are safe to
+  repeat (Locate, Lock, Lost mode) run again; the alarm doesn't ring a second
+  time, and the saved report is sent instead.
+- **The server decides lost mode**: on each 15-minute check the app asks
+  `GET /api/agent/me` and follows it, so a reinstalled app picks lost mode
+  back up.
+
+**Security decisions**
+
+- The device token is **encrypted with a key in the Android Keystore**
+  (generated in the phone's secure hardware where available, and impossible
+  to read out), and **excluded from backups and phone-to-phone transfers**.
+- **Release builds use HTTPS only** (enforced by Android's network security
+  config and by the app). Debug builds also allow `http://` so you can test
+  against your computer on your home Wi-Fi.
+- The app **never follows a redirect**, which could carry the token to
+  another server.
+- The QR code only **fills in the form**. You still check the server address
+  and tap Enroll, so a malicious link can't enroll the phone with someone
+  else's server. The app checks the token with the server before saving it.
+- **Unenrolling asks for the phone's own PIN, pattern or password.**
+- **Device admin** asks only for the two powers it uses: lock and wipe.
+
+**Build and install** (on your Mac)
+
+1. Install [Android Studio](https://developer.android.com/studio). It includes
+   the Android SDK and Java.
+2. **File → Open** and choose the `android` folder.
+3. On the phone: **Settings → About phone**, tap **Build number** 7 times,
+   then turn on **Developer options → USB debugging**. Connect it with a
+   cable and accept the prompt.
+4. Press **Run ▶**. Android Studio builds the debug app and installs it.
+
+From the command line instead (needs the Android SDK; `adb` comes with it):
+
+```bash
+cd android && ./gradlew assembleDebug
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+**Enroll the phone**
+
+1. Start the server on your Mac (`npm run dev`). The phone must be on the same
+   Wi-Fi. If macOS asks whether to accept incoming connections for `node`,
+   choose Allow.
+2. In the dashboard, enroll a device with platform **Android**. In the
+   dialog, replace `localhost` with your Mac's Wi-Fi address (System
+   Settings → Wi-Fi → Details), e.g. `http://192.168.1.20:3000`.
+3. Scan the QR code with the phone's camera, check the address, tap **Enroll**,
+   then allow the permissions on the app's screen.
+
+**Tests**
+
+```bash
+cd android && ./gradlew testDebugUnitTest   # unit tests (input rules, report format, journal)
+node android/scripts/live-test.mjs http://localhost:3000   # the app's API client against a running server
+```
+
+The live test creates a throwaway account with 2FA, enrolls a device, queues
+commands, runs the app's real API client against the server, and prints what
+the server recorded. Delete the test account afterwards.
+
+**Known limits**
+
+- Anyone who can unlock the phone can turn off device admin and uninstall the
+  app. Without a device-owner setup (meant for company phones), no app can
+  prevent that. Your screen lock is the real protection.
+- The lock-screen message is a notification: Android lets only device-owner
+  apps put text on the lock screen itself.
+- A wipe is reported `SUCCEEDED` if Android accepted it. That report can be
+  lost if the phone resets faster than the network; the dashboard then shows
+  the command as unanswered.
+- Locations aren't queued while the phone is offline; lost mode resumes
+  reporting once a network is back.
+- So far the app has been tested by unit tests, Android Lint, and its API
+  client against the real server. It hasn't yet been tried on a physical
+  phone; test Locate, Alarm, Lock and lost mode there before relying on it,
+  and **test Wipe only on a phone you're prepared to erase**.
+
 ## Deployment (Docker)
 
 `docker-compose.yml` runs three containers:
@@ -319,7 +438,7 @@ image is ~460 MB instead of ~840 MB.
 
 - **Phase 1:** backend, auth, 2FA, device enrollment, command queue *(done)*
 - **Phase 2:** web dashboard *(done)*
-- **Phase 3:** Android agent
+- **Phase 3:** Android agent *(done)*
 - **Phase 4:** laptop agent (Windows/macOS/Linux)
 - **Phase 5:** push delivery, lost-mode tracking cadence, notifications
 

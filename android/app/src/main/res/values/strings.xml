@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Device Guardian</string>
+    <string name="subtitle">Lets you locate, ring, lock and wipe this phone from your own Device Guardian dashboard.</string>
+    <string name="enroll_title">Enroll this phone</string>
+    <string name="enroll_help">In the dashboard, enroll a device and scan its QR code with this phone\'s camera. Or type the server address and device token here.</string>
+    <string name="server_hint">Server address</string>
+    <string name="token_hint">Device token (dg_…)</string>
+    <string name="enroll">Enroll</string>
+    <string name="check_now">Check now</string>
+    <string name="unenroll">Unenroll</string>
+    <string name="permissions_title">Permissions</string>
+    <string name="permissions_help">Each one is your choice. Without it, the feature next to it won\'t work.</string>
+    <string name="allow">Allow</string>
+    <string name="admin_explanation">Device Guardian uses these two powers only when you send Lock or Wipe from your own dashboard.</string>
+</resources>
