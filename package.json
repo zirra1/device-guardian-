@@ -9,7 +9,10 @@
     "test": "vitest run",
     "db:migrate": "prisma migrate dev && prisma generate",
     "db:generate": "prisma generate",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "dashboard:install": "npm --prefix dashboard ci",
+    "dashboard:dev": "npm --prefix dashboard run dev",
+    "dashboard:build": "npm --prefix dashboard run build"
   },
   "license": "UNLICENSED",
   "dependencies": {

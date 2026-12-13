@@ -14,6 +14,12 @@ COPY src ./src
 # never connects, so a placeholder is enough here.
 RUN DATABASE_URL="postgresql://placeholder/unused" npx prisma generate
 
+# Build the web dashboard into dashboard/dist (static HTML/JS/CSS).
+COPY dashboard/package.json dashboard/package-lock.json ./dashboard/
+RUN npm --prefix dashboard ci
+COPY dashboard ./dashboard
+RUN npm --prefix dashboard run build
+
 # ── migrate: one-off job that applies pending migrations, then exits ──
 # `migrate deploy` only applies migration files; it never resets or drops data.
 FROM build AS migrate
@@ -31,6 +37,8 @@ COPY package.json package-lock.json ./
 # audit flags) out of the production image.
 RUN npm ci --omit=dev --omit=optional && npm cache clean --force
 COPY --from=build /app/src ./src
+# Only the built files: the dashboard's own node_modules aren't needed at runtime.
+COPY --from=build /app/dashboard/dist ./dashboard/dist
 # Run as the unprivileged "node" user that the official image provides, not root.
 USER node
 EXPOSE 3000

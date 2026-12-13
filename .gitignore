@@ -9,6 +9,9 @@ node_modules/
 # Generated Prisma client
 src/generated/
 
+# Built dashboard (npm run dashboard:build)
+dashboard/dist/
+
 # Logs, coverage, OS/editor files
 *.log
 coverage/

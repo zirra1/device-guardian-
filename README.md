@@ -10,7 +10,8 @@ devices, and switch a device into **lost mode** for heavier tracking.
 > that wasn't explicitly enrolled by its owner, and every command is recorded in
 > an audit log.
 
-This repository is **Phase 1: the backend and authentication.**
+This repository contains **Phase 1 (backend and authentication)** and
+**Phase 2 (the web dashboard)**. The device agents come next.
 
 ---
 
@@ -53,6 +54,7 @@ for laptops) can be added later without changing the data model.
 | Validation         | zod                            | Rejects malformed input at the edge with clear errors |
 | Hardening          | helmet, express-rate-limit     | Secure HTTP headers; throttle brute-force on login/2FA |
 | Tests              | vitest + supertest             | Fast runner; supertest calls routes without opening a port |
+| Dashboard          | React 19 + Vite + React Router | Small, well-known UI library; Vite gives instant reloads in development and a static build for production |
 
 ## Data model
 
@@ -125,6 +127,11 @@ Deleting a user cascades to their devices, commands and events. Devices are norm
   for unknown emails).
 - **Passwords**: minimum 12 characters, maximum 72 bytes (bcrypt silently
   ignores anything past 72 bytes, so longer input is rejected, not truncated).
+- **The dashboard** is served by the API itself (same origin), so there is no
+  CORS to configure and the browser sends tokens only to your server. A strict
+  Content-Security-Policy allows scripts and styles only from that origin (no
+  inline code), which blunts cross-site scripting. The access token is kept in
+  `sessionStorage`: it survives a page reload but is gone when the tab closes.
 - **Access tokens** are HS256 JWTs with fixed issuer/audience and a `typ` claim,
   valid 15 minutes. Each carries the user's `tokenVersion`; changing the
   password or "sign out everywhere" increments it, which instantly invalidates
@@ -143,12 +150,18 @@ device-guardian/
 │   ├── server.js            # Entry point: starts the HTTP server
 │   ├── app.js               # Builds the Express app (separate so tests can import it)
 │   ├── config/              # env.js (validated env vars), database.js (shared Prisma client)
-│   ├── middleware/          # error handler, 404 handler; later requireUser, requireDevice, rate limits
+│   ├── middleware/          # requireUser, require2fa, requireDevice, rate limits, error + 404 handlers
 │   ├── routes/              # URL → controller mapping (auth, devices, agent)
 │   ├── controllers/         # Parse request, call service, shape response
 │   ├── services/            # Business logic + database access (no Express here)
 │   ├── utils/               # Crypto helpers, token helpers
 │   └── generated/prisma/    # Generated Prisma client (git-ignored; `npm run db:generate`)
+├── dashboard/               # Phase 2: React web dashboard (its own package.json)
+│   ├── src/api.js           # fetch wrapper: adds the token, turns errors into ApiError
+│   ├── src/auth.jsx         # Login state (sessionStorage), auto sign-out on expired sessions
+│   ├── src/pages/           # Login, Signup, Setup2fa, Devices, DeviceDetail, Activity, Account
+│   ├── src/components/      # Layout + small shared UI pieces (dialogs, badges, fields)
+│   └── dist/                # Production build (git-ignored; `npm run dashboard:build`)
 ├── tests/                   # vitest + supertest API tests
 ├── .env.example             # Template for required environment variables
 └── package.json
@@ -160,7 +173,11 @@ queue without rewriting them.
 
 ## API
 
-All bodies are JSON. Errors are always `{ "error": { "message", "details"? } }`.
+All bodies are JSON. Errors are always `{ "error": { "message", "code"?, "details"? } }`.
+`code` is a stable machine-readable value where a client must react to the
+error: `SESSION_INVALID` (token expired or revoked; log in again),
+`MFA_NOT_ENABLED` (set up 2FA first), `MFA_SESSION_REQUIRED` (log in again
+with 2FA).
 
 **Auth** (`/api/auth`)
 | Method | Path              | Auth          | Purpose |
@@ -235,6 +252,40 @@ If a required variable is missing or malformed, the server refuses to start and
 lists which ones are wrong. `GET /health` returns `200` when the API and
 database are up, `503` if the database is unreachable.
 
+### Working on the dashboard
+
+```bash
+npm run dashboard:install   # once: installs the dashboard's own dependencies
+npm run dev                 # terminal 1: the API on :3000
+npm run dashboard:dev       # terminal 2: the dashboard on http://localhost:5173
+```
+
+In development Vite serves the dashboard and forwards `/api` and `/health` to
+the API, so changes to the UI show up instantly. For production,
+`npm run dashboard:build` writes `dashboard/dist/`, and the API serves it at
+`http://localhost:3000/` (any path that isn't `/api` or `/health` gets the
+dashboard's `index.html`, so links like `/devices/3` work on reload).
+
+**What the dashboard does**
+
+- Sign up, then set up 2FA (QR code, then 10 recovery codes to save) before
+  any device page opens. Log in in two steps: password, then code.
+- **Devices**: enroll a device (its token is shown once, to paste into the
+  agent), see which are online (seen in the last 2 minutes) and in lost mode.
+- **Device page**: last known location with a map link, buttons for Locate,
+  Alarm, Lock and Lost mode, the command history with Cancel for commands
+  not yet fetched, and the device's activity. It refreshes every 5 seconds
+  while a command is in progress, every 30 seconds otherwise, and pauses
+  while the tab is hidden.
+- **Danger zone**: Wipe needs you to type the device name and a 2FA code;
+  Revoke needs a 2FA code.
+- **Activity**: the whole account's log, with warnings (failed logins, wrong
+  2FA codes, sign-up attempts with your email) highlighted.
+- **Account**: change password, new recovery codes, sign out everywhere.
+
+Sessions last 15 minutes (the access-token lifetime); after that the
+dashboard sends you back to the login page with a message.
+
 ## Deployment (Docker)
 
 `docker-compose.yml` runs three containers:
@@ -256,6 +307,10 @@ that terminates HTTPS (e.g. Caddy or Nginx) and set `TRUST_PROXY=1`. Never
 serve the API over plain HTTP on the internet: tokens and passwords travel in
 every request.
 
+The image builds the dashboard in the build stage and copies only the finished
+`dashboard/dist/` into the runtime image, so the dashboard is at
+`http://127.0.0.1:3000/` with no extra container.
+
 The production image installs with `npm ci --omit=dev --omit=optional`, which
 leaves the Prisma CLI out (the server only needs the generated client), so the
 image is ~460 MB instead of ~840 MB.
@@ -263,12 +318,16 @@ image is ~460 MB instead of ~840 MB.
 ## Roadmap
 
 - **Phase 1:** backend, auth, 2FA, device enrollment, command queue *(done)*
-- **Phase 2:** web dashboard
+- **Phase 2:** web dashboard *(done)*
 - **Phase 3:** Android agent
 - **Phase 4:** laptop agent (Windows/macOS/Linux)
 - **Phase 5:** push delivery, lost-mode tracking cadence, notifications
 
 ## Known notes
+
+- Dashboard sessions end after 15 minutes, even while you use them. Refresh
+  tokens (a longer-lived token that quietly gets a new access token) would fix
+  this; they were left out to keep the first version simple.
 
 - Rate-limit counters are in memory, which is fine for one server process. With
   several instances, move them to a shared store such as Redis.

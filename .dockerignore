@@ -1,5 +1,6 @@
 # Keep secrets, local builds and unneeded files out of the image.
-node_modules
+**/node_modules
+dashboard/dist
 src/generated
 .env
 .env.*
