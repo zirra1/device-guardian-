@@ -11,3 +11,5 @@ tests
 *.log
 android
 laptop-agent
+secrets
+*service-account*.json

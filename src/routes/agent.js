@@ -11,6 +11,7 @@ export function createAgentRouter() {
 
   router.get("/me", agent.status);
   router.get("/wait", agent.wait);
+  router.post("/push-token", agent.setPushToken);
   router.get("/commands", agent.fetchCommands);
   router.post("/commands/:commandId/result", agent.postResult);
   router.post("/location", agent.postLocation);

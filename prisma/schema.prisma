@@ -110,6 +110,7 @@ model Device {
   lastSeenAt DateTime? @map("last_seen_at")
   enrolledAt DateTime  @default(now()) @map("enrolled_at")
   revokedAt  DateTime? @map("revoked_at") // set instead of deleting, so history is kept
+  pushToken  String?   @map("push_token") // Firebase token of an Android device, encrypted; lets the server wake it
 
   user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   commands Command[]

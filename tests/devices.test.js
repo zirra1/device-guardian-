@@ -226,6 +226,7 @@ describe("agent", () => {
     expect(before.body).toEqual({
       device: { id: device.id, name: "Work phone", platform: "ANDROID", lostMode: false },
       lostModeSettings: null,
+      push: null, // FCM isn't configured in tests
     });
 
     const payload = { message: "Please call", contactPhone: "+15550100", locationIntervalSeconds: 120 };

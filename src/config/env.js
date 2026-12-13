@@ -37,9 +37,27 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v ? v.split(",").map(normalizeEmail).filter(Boolean) : [])),
-});
 
-const parsed = envSchema.safeParse(process.env);
+  // Optional: instant commands for Android through Firebase Cloud Messaging.
+  // Leave all four empty to skip it (phones then check in every 15 minutes).
+  // The service-account file is a secret; the three FIREBASE_* values are
+  // the Android app's public Firebase settings. See the README.
+  FCM_SERVICE_ACCOUNT_FILE: z.string().optional(),
+  FIREBASE_APP_ID: z.string().regex(/^1:\d+:android:[0-9a-f]+$/, "looks like 1:1234567890:android:abc123").optional(),
+  FIREBASE_API_KEY: z.string().regex(/^[A-Za-z0-9_-]{30,60}$/, "looks like AIza...").optional(),
+  FIREBASE_SENDER_ID: z.string().regex(/^\d+$/, "is a number").optional(),
+}).refine(
+  (e) => {
+    const set = [e.FCM_SERVICE_ACCOUNT_FILE, e.FIREBASE_APP_ID, e.FIREBASE_API_KEY, e.FIREBASE_SENDER_ID].filter(Boolean).length;
+    return set === 0 || set === 4;
+  },
+  { path: ["FCM_SERVICE_ACCOUNT_FILE"], message: "set all four FCM/FIREBASE variables, or none" },
+);
+
+// An empty line like `FIREBASE_APP_ID=` in .env means "not set".
+const parsed = envSchema.safeParse(
+  Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== "")),
+);
 
 if (!parsed.success) {
   // Report which variables are wrong, never their values (they may be secrets).

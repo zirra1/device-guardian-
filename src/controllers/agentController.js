@@ -1,7 +1,10 @@
 import { z } from "zod";
 import * as commands from "../services/commandService.js";
 import { logEvent } from "../services/eventService.js";
-import { conflict } from "../utils/httpError.js";
+import { badRequest, conflict } from "../utils/httpError.js";
+import { encrypt } from "../utils/crypto.js";
+import { prisma } from "../config/database.js";
+import { pushClientConfig } from "../services/pushService.js";
 import { parseId } from "./validators.js";
 import { MAX_WAIT_SECONDS, waitForWake } from "../services/wakeService.js";
 
@@ -26,7 +29,20 @@ const resultBody = z.object({
 });
 
 export async function status(req, res) {
-  res.json(await commands.agentStatus(req.device));
+  res.json({ ...(await commands.agentStatus(req.device)), push: pushClientConfig() });
+}
+
+// The Android app sends its Firebase token after start-up and whenever
+// Firebase replaces it; null turns push off for this device. Stored
+// encrypted: with it, anyone holding the service-account key could wake
+// the phone.
+const pushTokenBody = z.object({ token: z.string().min(20).max(4096).regex(/^[\x21-\x7e]+$/).nullable() }).strict();
+
+export async function setPushToken(req, res) {
+  if (req.device.platform !== "ANDROID") throw badRequest("Push is only for Android devices");
+  const { token } = pushTokenBody.parse(req.body);
+  await prisma.device.update({ where: { id: req.device.id }, data: { pushToken: token && encrypt(token) } });
+  res.json({ push: token !== null });
 }
 
 // Long polling: the agent asks "anything for me?" and the server holds the

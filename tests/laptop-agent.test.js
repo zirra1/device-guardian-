@@ -127,9 +127,9 @@ describe("laptop agent against the real server", () => {
 });
 
 async function until(check, ms = 10_000) {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms; // Date is faked in these tests
   while (!check()) {
-    if (Date.now() > end) throw new Error("condition never became true");
+    if (performance.now() > end) throw new Error("condition never became true");
     await new Promise((r) => setTimeout(r, 20));
   }
 }

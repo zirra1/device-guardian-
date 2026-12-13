@@ -51,7 +51,7 @@ export async function revokeDevice(userId, deviceId, factors, ip) {
   await confirmSecondFactor(userId, factors, ip);
 
   const [updated] = await prisma.$transaction([
-    prisma.device.update({ where: { id: device.id }, data: { revokedAt: new Date(), lostMode: false } }),
+    prisma.device.update({ where: { id: device.id }, data: { revokedAt: new Date(), lostMode: false, pushToken: null } }),
     prisma.command.updateMany({
       where: { deviceId: device.id, status: { in: ["PENDING", "DELIVERED"] } },
       data: { status: "CANCELLED", completedAt: new Date() },

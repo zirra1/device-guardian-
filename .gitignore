@@ -18,3 +18,7 @@ coverage/
 .DS_Store
 .vscode/
 .idea/
+
+# Google service-account keys (FCM push)
+*service-account*.json
+secrets/

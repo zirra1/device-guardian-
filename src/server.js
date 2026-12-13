@@ -1,6 +1,16 @@
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { prisma } from "./config/database.js";
+import { startPushFromEnv } from "./services/pushService.js";
+
+// Optional Android push (FCM). A broken key file stops startup here, with a
+// clear message, rather than failing quietly on the first command.
+try {
+  if (startPushFromEnv()) console.log("Android push (FCM) is on");
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
 
 const app = createApp();
 

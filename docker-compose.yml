@@ -37,6 +37,10 @@ services:
       # Only on this machine's loopback. Put a reverse proxy with HTTPS
       # (Caddy, Nginx...) in front and set TRUST_PROXY=1.
       - "127.0.0.1:3000:3000"
+    volumes:
+      # Optional FCM key for Android push: put it in ./secrets/ and set
+      # FCM_SERVICE_ACCOUNT_FILE=/run/secrets/dg/fcm-service-account.json
+      - ./secrets:/run/secrets/dg:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
     restart: unless-stopped
