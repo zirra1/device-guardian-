@@ -36,6 +36,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("com.google.android.material:material:1.13.0")
     implementation("androidx.work:work-runtime-ktx:2.11.0")
+    // Optional instant commands (Push.kt). Only messaging: no analytics.
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
 
     testImplementation("junit:junit:4.13.2")
     // android.jar only contains stubs for org.json; unit tests need the real thing.

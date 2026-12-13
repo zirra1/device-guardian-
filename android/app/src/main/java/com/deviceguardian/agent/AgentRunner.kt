@@ -47,7 +47,11 @@ object AgentRunner {
                 outcome.afterReport?.let(afterReports::add)
             }
 
-            if (fullCheck) syncWithServer(context, state, api.status())
+            if (fullCheck) {
+                val status = api.status()
+                syncWithServer(context, state, status)
+                Push.sync(context, state, api, status.push)
+            }
             if (state.lostMode && state.locationDue()) sendLocation(context, state, api)
             state.recordContact()
             afterReports

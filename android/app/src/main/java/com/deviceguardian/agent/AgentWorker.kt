@@ -2,6 +2,7 @@ package com.deviceguardian.agent
 
 import android.content.Context
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import java.io.IOException
 
@@ -44,6 +45,10 @@ class AgentWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         afterReports.forEach { it() }
         return Result.success()
     }
+
+    // Before Android 12, an expedited check-in (from a push) runs as a short
+    // foreground service, which must show a notification while it runs.
+    override suspend fun getForegroundInfo() = ForegroundInfo(Notifications.ID_CHECKING_IN, Notifications.checkingIn(applicationContext))
 
     // A lost-mode tick retries (with back-off) so the location reports keep
     // coming once the network is back. The regular check simply waits for

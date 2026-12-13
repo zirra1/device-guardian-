@@ -100,6 +100,21 @@ class AgentState(context: Context) {
 
     fun recordLocationSent() = prefs.edit { putLong("lastLocationAt", System.currentTimeMillis()) }
 
+    // --- Push (see Push) ---
+
+    val pushConfig: PushConfig?
+        get() = prefs.getString("pushConfig", null)?.let { PushConfig.fromJson(JSONObject(it)) }
+
+    /** The Firebase token the server last accepted from this phone. */
+    val sentPushToken: String? get() = prefs.getString("sentPushToken", null)
+
+    fun setPushConfig(config: PushConfig?) = prefs.edit(commit = true) {
+        if (config == null) remove("pushConfig") else putString("pushConfig", config.toJson().toString())
+        remove("sentPushToken")
+    }
+
+    fun recordPushTokenSent(token: String?) = prefs.edit { putString("sentPushToken", token) }
+
     // --- Health shown in the app ---
 
     val lastContactAt: Long get() = prefs.getLong("lastContactAt", 0)

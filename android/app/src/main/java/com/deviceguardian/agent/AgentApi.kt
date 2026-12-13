@@ -14,6 +14,7 @@ data class AgentStatus(
     val deviceName: String,
     val lostMode: Boolean,
     val lostModeSettings: JSONObject?,
+    val push: PushConfig? = null,
 )
 
 /**
@@ -32,7 +33,13 @@ class AgentApi(private val baseUrl: String, private val token: String) {
             deviceName = device.getString("name"),
             lostMode = device.getBoolean("lostMode"),
             lostModeSettings = body.optJSONObject("lostModeSettings"),
+            push = PushConfig.fromJson(body.optJSONObject("push")),
         )
+    }
+
+    /** Tells the server this phone's Firebase token, so it can wake the phone; null turns that off. */
+    fun setPushToken(pushToken: String?) {
+        request("POST", "/api/agent/push-token", JSONObject().put("token", pushToken ?: JSONObject.NULL))
     }
 
     /** Fetches pending commands. The server marks them DELIVERED as it hands them out. */

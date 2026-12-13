@@ -19,6 +19,7 @@ object Notifications {
     private const val ID_LOCK = 2
     private const val ID_ALARM = 3
     private const val ID_REMOVED = 4
+    const val ID_CHECKING_IN = 5
 
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -116,6 +117,14 @@ object Notifications {
                 .setAutoCancel(true),
         )
     }
+
+    /** Shown only while an urgent check-in runs on Android 11 and older (see AgentWorker). */
+    fun checkingIn(context: Context) = NotificationCompat.Builder(context, CHANNEL_STATUS)
+        .setSmallIcon(R.drawable.ic_shield)
+        .setContentTitle("Checking in with Device Guardian")
+        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setSilent(true)
+        .build()
 
     fun cancelAll(context: Context) = NotificationManagerCompat.from(context).cancelAll()
 

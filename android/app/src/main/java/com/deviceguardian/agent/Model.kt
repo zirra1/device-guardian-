@@ -79,3 +79,39 @@ data class Report(
  * so the dashboard hears back straight away.
  */
 class Outcome(val report: Report, val afterReport: (suspend () -> Unit)? = null)
+
+/**
+ * The Firebase settings the server sends in GET /api/agent/me when it has
+ * push turned on (null otherwise). These are the public values a Firebase
+ * app normally ships in google-services.json; getting them from the server
+ * means one APK works with any Device Guardian server.
+ */
+data class PushConfig(val projectId: String, val applicationId: String, val apiKey: String, val gcmSenderId: String) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("provider", "fcm")
+        .put("projectId", projectId)
+        .put("applicationId", applicationId)
+        .put("apiKey", apiKey)
+        .put("gcmSenderId", gcmSenderId)
+
+    companion object {
+        private val PROJECT = Regex("^[a-z0-9-]{4,40}$")
+        private val APP_ID = Regex("^1:\\d+:android:[0-9a-f]+$")
+        private val API_KEY = Regex("^[A-Za-z0-9_-]{30,60}$")
+        private val SENDER = Regex("^\\d+$")
+
+        /** Null when absent, of another provider, or malformed: the app then just polls. */
+        fun fromJson(json: JSONObject?): PushConfig? {
+            if (json == null || json.optString("provider") != "fcm") return null
+            val config = PushConfig(
+                projectId = json.optString("projectId"),
+                applicationId = json.optString("applicationId"),
+                apiKey = json.optString("apiKey"),
+                gcmSenderId = json.optString("gcmSenderId"),
+            )
+            val valid = PROJECT.matches(config.projectId) && APP_ID.matches(config.applicationId) &&
+                API_KEY.matches(config.apiKey) && SENDER.matches(config.gcmSenderId)
+            return config.takeIf { valid }
+        }
+    }
+}

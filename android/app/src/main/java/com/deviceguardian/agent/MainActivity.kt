@@ -203,7 +203,11 @@ class MainActivity : AppCompatActivity() {
         binding.serverText.text = state.serverUrl
         binding.statusText.text = state.lastContactAt.let {
             if (it == 0L) "Not connected yet" else "Last check-in: " + DateUtils.getRelativeTimeSpanString(it)
-        } + "\nChecks in every 15 minutes, or when you tap Check now."
+        } + if (Push.active(state)) {
+            "\nInstant commands are on: the server wakes this phone when you send one."
+        } else {
+            "\nChecks in every 15 minutes, or when you tap Check now."
+        }
         binding.errorText.text = state.lastError
         binding.errorText.isVisible = state.lastError != null
 

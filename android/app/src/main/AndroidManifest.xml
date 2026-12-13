@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Talk to your Device Guardian server. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -60,6 +61,22 @@
 
         <!-- The alarm notification's Stop button. Not exported: only this
              app's own notification can trigger it. -->
+        <!-- Wake-up pushes from the server (optional; see Push.kt). -->
+        <service
+            android:name=".PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Firebase is set up at runtime from the server's settings, so its
+             automatic start-up (which looks for google-services.json) is off. -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove" />
+
         <receiver
             android:name=".StopAlarmReceiver"
             android:exported="false" />

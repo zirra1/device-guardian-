@@ -7,6 +7,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
@@ -28,8 +29,17 @@ object Scheduler {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
-    fun checkNow(context: Context) {
-        val request = OneTimeWorkRequestBuilder<AgentWorker>().setConstraints(online).build()
+    /**
+     * A check-in as soon as possible. `urgent` (a wake-up push) asks Android to
+     * run it right away even if the app is in the background: an "expedited"
+     * job, which high-priority pushes are allowed to start. If the app's quota
+     * for those is used up, it runs as normal work instead.
+     */
+    fun checkNow(context: Context, urgent: Boolean = false) {
+        val request = OneTimeWorkRequestBuilder<AgentWorker>()
+            .setConstraints(online)
+            .apply { if (urgent) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
+            .build()
         WorkManager.getInstance(context).enqueueUniqueWork(CHECK_NOW, ExistingWorkPolicy.REPLACE, request)
     }
 
