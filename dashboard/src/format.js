@@ -22,10 +22,13 @@ export function timeAgo(value) {
 export const formatDateTime = (value) =>
   value ? new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
 
-// A device counts as online if it checked in recently. Agents poll every
-// ~30 s, so two minutes allows for a few missed polls.
-export const isOnline = (lastSeenAt) =>
-  Boolean(lastSeenAt) && Date.now() - new Date(lastSeenAt).getTime() < 2 * 60_000;
+// A device counts as online if it checked in recently. Laptop agents check in
+// every minute; the Android agent every 15 minutes (Android's minimum for
+// background work), so phones get a longer window.
+export const isOnline = (lastSeenAt, platform) =>
+  Boolean(lastSeenAt) && Date.now() - new Date(lastSeenAt).getTime() < (platform === "ANDROID" ? 20 : 3) * 60_000;
+
+export const isLaptop = (platform) => platform !== "ANDROID";
 
 export const PLATFORM_LABELS = { ANDROID: "Android", WINDOWS: "Windows", MACOS: "macOS", LINUX: "Linux" };
 
@@ -57,6 +60,7 @@ export const EVENT_LABELS = {
   COMMAND_DELIVERED: "Command delivered to device",
   COMMAND_COMPLETED: "Command finished",
   LOCATION_REPORTED: "Location reported",
+  LOST_MODE_CHECK_IN: "Checked in while lost",
 };
 
 // Events worth drawing attention to in the activity log.

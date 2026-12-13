@@ -35,8 +35,8 @@ export default function Devices() {
               </div>
               <span className="muted">{PLATFORM_LABELS[d.platform]}</span>
               <span>
-                <span className={`dot ${isOnline(d.lastSeenAt) ? "dot-online" : ""}`} />
-                {isOnline(d.lastSeenAt) ? "Online" : d.lastSeenAt ? `Last seen ${timeAgo(d.lastSeenAt)}` : "Never connected"}
+                <span className={`dot ${isOnline(d.lastSeenAt, d.platform) ? "dot-online" : ""}`} />
+                {isOnline(d.lastSeenAt, d.platform) ? "Online" : d.lastSeenAt ? `Last seen ${timeAgo(d.lastSeenAt)}` : "Never connected"}
               </span>
             </Link>
           ))}
@@ -107,7 +107,7 @@ function TokenDialog({ result, onClose }) {
         <strong>Save this device token now. It won't be shown again.</strong> Anyone with it can act as{" "}
         {result.device.name}, so don't share it.
       </p>
-      {isAndroid && <EnrollQr token={result.deviceToken} />}
+      {isAndroid ? <EnrollQr token={result.deviceToken} /> : <LaptopSteps />}
       <code className="token">{result.deviceToken}</code>
       <div className="row">
         <CopyButton text={result.deviceToken} label="Copy token" />
@@ -120,6 +120,30 @@ function TokenDialog({ result, onClose }) {
         Done
       </button>
     </Dialog>
+  );
+}
+
+// On the laptop, inside a copy of this project (git clone, or just the
+// laptop-agent folder). The agent asks for the token itself, so it never
+// lands in the shell history.
+function LaptopSteps() {
+  const server = window.location.origin;
+  const agent = "node laptop-agent/bin/dg-agent.js";
+  const enroll = `${agent} enroll --server ${server}${server.startsWith("http://") ? " --allow-http" : ""}`;
+  return (
+    <div className="laptop-steps">
+      <p className="muted">
+        On the laptop (Node.js 22 or newer), open a terminal in your copy of the Device Guardian project and run:
+      </p>
+      <code className="token command">{enroll}</code>
+      <div className="row">
+        <CopyButton text={enroll} label="Copy command" />
+      </div>
+      <p className="muted">
+        Paste the token below when it asks. Then <code>{agent} install-service</code> starts the agent whenever you log in.
+        If the laptop isn't this computer, replace <code>{new URL(server).host}</code> with an address the laptop can reach.
+      </p>
+    </div>
   );
 }
 

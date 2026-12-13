@@ -2,16 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useAuth } from "../auth.jsx";
 import { usePolling } from "../hooks.js";
-import {
-  COMMAND_LABELS,
-  EVENT_LABELS,
-  PLATFORM_LABELS,
-  eventDetail,
-  formatDateTime,
-  isOnline,
-  mapLink,
-  timeAgo,
-} from "../format.js";
+import { COMMAND_LABELS, EVENT_LABELS, PLATFORM_LABELS, eventDetail, formatDateTime, isOnline, mapLink, timeAgo, isLaptop } from "../format.js";
 import {
   Alert,
   Badge,
@@ -70,9 +61,9 @@ export default function DeviceDetail() {
           {device.name} {device.lostMode && <Badge tone="danger">Lost mode</Badge>}
         </h1>
         <span>
-          <span className={`dot ${isOnline(device.lastSeenAt) ? "dot-online" : ""}`} />
+          <span className={`dot ${isOnline(device.lastSeenAt, device.platform) ? "dot-online" : ""}`} />
           {PLATFORM_LABELS[device.platform]} ·{" "}
-          {isOnline(device.lastSeenAt) ? "Online" : device.lastSeenAt ? `last seen ${timeAgo(device.lastSeenAt)}` : "never connected"}
+          {isOnline(device.lastSeenAt, device.platform) ? "Online" : device.lastSeenAt ? `last seen ${timeAgo(device.lastSeenAt)}` : "never connected"}
         </span>
       </div>
       <ErrorBox error={error} />
@@ -335,15 +326,28 @@ function DangerZone({ device, onChange }) {
   return (
     <section className="card danger-zone">
       <h2>Danger zone</h2>
-      <div className="danger-row">
-        <div>
-          <strong>Wipe device</strong>
-          <p className="muted">Erases everything on {device.name}. This can't be undone.</p>
+      {isLaptop(device.platform) ? (
+        <div className="danger-row">
+          <div>
+            <strong>Wipe device</strong>
+            <p className="muted">
+              Not available for laptops: the laptop agent runs without administrator rights, so it can't erase the computer.
+              Turn on full-disk encryption instead (FileVault on Mac, BitLocker on Windows, LUKS on Linux): a stolen laptop's
+              data then can't be read without your password.
+            </p>
+          </div>
         </div>
-        <button className="button-danger" onClick={() => setDialog("WIPE")}>
-          Wipe…
-        </button>
-      </div>
+      ) : (
+        <div className="danger-row">
+          <div>
+            <strong>Wipe device</strong>
+            <p className="muted">Erases everything on {device.name}. This can't be undone.</p>
+          </div>
+          <button className="button-danger" onClick={() => setDialog("WIPE")}>
+            Wipe…
+          </button>
+        </div>
+      )}
       <div className="danger-row">
         <div>
           <strong>Revoke device</strong>
