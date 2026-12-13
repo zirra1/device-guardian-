@@ -119,7 +119,7 @@ export async function cancelCommand(userId, deviceId, commandId, ip) {
 // (UPDATE ... RETURNING), so two simultaneous polls never get the same one.
 // Included: new PENDING commands, plus DELIVERED ones that got no result
 // within ACK_TIMEOUT_MS and still have delivery attempts left.
-export async function claimPendingCommands(device) {
+export async function claimPendingCommands(device, ip) {
   await sweepStale(device.id);
   const now = new Date();
   const ackCutoff = new Date(now.getTime() - ACK_TIMEOUT_MS);
@@ -143,6 +143,7 @@ export async function claimPendingCommands(device) {
       commandId: c.id,
       type: "COMMAND_DELIVERED",
       data: { attempt: c.deliveryAttempts },
+      ip,
     });
   }
   // The device needs only what to do, not the full record. `attempt` > 1 tells

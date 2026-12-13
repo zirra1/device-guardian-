@@ -25,7 +25,7 @@ const resultBody = z.object({
 });
 
 export async function fetchCommands(req, res) {
-  res.json({ commands: await commands.claimPendingCommands(req.device) });
+  res.json({ commands: await commands.claimPendingCommands(req.device, req.ip) });
 }
 
 export async function postResult(req, res) {

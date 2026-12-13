@@ -20,10 +20,10 @@ describe("app skeleton", () => {
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
   });
 
-  it("returns a JSON 404 for unknown routes", async () => {
-    const res = await request(app).get("/nope");
+  it("returns a JSON 404 for unknown API routes", async () => {
+    const res = await request(app).get("/api/nope");
     expect(res.status).toBe(404);
-    expect(res.body).toEqual({ error: { message: "No route for GET /nope" } });
+    expect(res.body).toEqual({ error: { message: "No route for GET /api/nope" } });
   });
 
   it("returns 400 for malformed JSON instead of crashing", async () => {
