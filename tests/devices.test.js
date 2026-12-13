@@ -1,69 +1,14 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
-import request from "supertest";
-import { generate } from "otplib";
-import { createApp } from "../src/app.js";
+import { describe, it, expect } from "vitest";
 import { prisma } from "../src/config/database.js";
+import { useTestEnv, PASSWORD } from "./helpers.js";
 
-const run = crypto.randomUUID().slice(0, 8);
-const PASSWORD = "correct horse battery";
-
-// Fake clock (Date only) so each 2FA code is fresh and expiry can be tested.
-let clock;
-beforeAll(() => {
-  clock = Date.now();
-  vi.useFakeTimers({ toFake: ["Date"], now: clock });
-});
-afterAll(async () => {
-  vi.useRealTimers();
-  await prisma.user.deleteMany({ where: { email: { endsWith: `-${run}@test.local` } } });
-  await prisma.$disconnect();
-});
-const advance = (ms) => {
-  clock += ms;
-  vi.setSystemTime(clock);
-};
-const nextCode = (secret) => {
-  advance(30_000);
-  return generate({ secret });
-};
-
-let app;
-beforeEach(() => {
-  app = createApp();
-});
-
-const as = (token) => ({
-  get: (path) => request(app).get(path).set("Authorization", `Bearer ${token}`),
-  post: (path, body = {}) => request(app).post(path).set("Authorization", `Bearer ${token}`).send(body),
-});
-
-// A user with 2FA on and a session that came from a 2FA login.
-async function owner(tag) {
-  const email = `${tag}-${run}@test.local`;
-  await request(app).post("/api/auth/signup").send({ email, password: PASSWORD });
-  const { body: first } = await request(app).post("/api/auth/login").send({ email, password: PASSWORD });
-  const { body: setup } = await as(first.accessToken).post("/api/auth/2fa/setup");
-  await as(first.accessToken).post("/api/auth/2fa/enable", { code: await nextCode(setup.secret) });
-
-  const { body: step1 } = await request(app).post("/api/auth/login").send({ email, password: PASSWORD });
-  const { body: step2 } = await request(app)
-    .post("/api/auth/login/verify")
-    .send({ mfaToken: step1.mfaToken, code: await nextCode(setup.secret) });
-
-  return { email, secret: setup.secret, oldToken: first.accessToken, api: as(step2.accessToken) };
-}
-
-async function enrolled(o, name = "Pixel 9") {
-  const res = await o.api.post("/api/devices", { name, platform: "ANDROID" });
-  expect(res.status).toBe(201);
-  return { device: res.body.device, agent: as(res.body.deviceToken), token: res.body.deviceToken };
-}
+const { run, req, as, owner, enrolled, advance, nextCode } = useTestEnv();
 
 describe("2FA gate on device routes", () => {
   it("refuses accounts without 2FA", async () => {
     const email = `no2fa-${run}@test.local`;
-    await request(app).post("/api/auth/signup").send({ email, password: PASSWORD });
-    const { body } = await request(app).post("/api/auth/login").send({ email, password: PASSWORD });
+    await req().post("/api/auth/signup").send({ email, password: PASSWORD });
+    const { body } = await req().post("/api/auth/login").send({ email, password: PASSWORD });
     const res = await as(body.accessToken).get("/api/devices");
     expect(res.status).toBe(403);
     expect(res.body.error.message).toMatch(/enable two-factor/i);
@@ -162,7 +107,7 @@ describe("sending commands", () => {
 describe("agent", () => {
   it("rejects missing, wrong and user tokens", async () => {
     const o = await owner("agent-auth");
-    expect((await request(app).get("/api/agent/commands")).status).toBe(401);
+    expect((await req().get("/api/agent/commands")).status).toBe(401);
     expect((await as("dg_wrong").get("/api/agent/commands")).status).toBe(401);
     const userToken = (await o.api.get("/api/auth/me")).request.header.Authorization.split(" ")[1];
     expect((await as(userToken).get("/api/agent/commands")).status).toBe(401);

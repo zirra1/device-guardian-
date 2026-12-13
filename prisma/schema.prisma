@@ -121,7 +121,10 @@ model Command {
   status      CommandStatus @default(PENDING)
   result      Json? // what the device reported back
   createdAt   DateTime      @default(now()) @map("created_at")
-  deliveredAt DateTime?     @map("delivered_at")
+  deliveredAt DateTime?     @map("delivered_at") // time of the most recent delivery
+  // How many times the device has fetched this command. Goes above 1 when the
+  // device fetched it but never reported back, so it was handed out again.
+  deliveryAttempts Int @default(0) @map("delivery_attempts")
   completedAt DateTime?     @map("completed_at")
   expiresAt   DateTime      @map("expires_at")
 

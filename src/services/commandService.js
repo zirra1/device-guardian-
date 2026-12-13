@@ -16,6 +16,16 @@ const DEFAULT_TTL_MINUTES = {
   WIPE: 7 * 24 * 60,
 };
 
+// If the device fetches a command but doesn't report back within this time
+// (it crashed, lost signal, was switched off...), the command is handed out
+// again on its next poll, up to MAX_DELIVERY_ATTEMPTS times in total. After
+// that it's marked FAILED, so it doesn't sit in DELIVERED forever.
+// Agents must therefore be idempotent: running a command twice must be safe,
+// and they should use the command id to skip one they already finished.
+export const ACK_TIMEOUT_MS = 5 * 60 * 1000;
+export const MAX_DELIVERY_ATTEMPTS = 3;
+const NO_RESULT = { error: "no_result_from_device", message: "The device fetched this command but never reported a result" };
+
 // Commands that need a fresh 2FA code in the request, because they can't be undone.
 const NEEDS_FRESH_2FA = new Set(["WIPE"]);
 
@@ -28,15 +38,32 @@ export const publicCommand = (c) => ({
   result: c.result,
   createdAt: c.createdAt,
   deliveredAt: c.deliveredAt,
+  deliveryAttempts: c.deliveryAttempts,
   completedAt: c.completedAt,
   expiresAt: c.expiresAt,
 });
 
-// Mark this device's overdue PENDING commands as EXPIRED.
-function expireStale(deviceId) {
-  return prisma.command.updateMany({
-    where: { deviceId, status: "PENDING", expiresAt: { lte: new Date() } },
+// Housekeeping for one device, run before reading its commands:
+//  * PENDING past its expiry               → EXPIRED (never reached the device)
+//  * DELIVERED, no result within the
+//    timeout, and it can't be re-sent
+//    (attempts used up, or expired)        → FAILED with a "no result" reason
+// Re-sendable stale DELIVERED commands are left for claimPendingCommands.
+async function sweepStale(deviceId) {
+  const now = new Date();
+  const ackCutoff = new Date(now.getTime() - ACK_TIMEOUT_MS);
+  await prisma.command.updateMany({
+    where: { deviceId, status: "PENDING", expiresAt: { lte: now } },
     data: { status: "EXPIRED" },
+  });
+  await prisma.command.updateMany({
+    where: {
+      deviceId,
+      status: "DELIVERED",
+      deliveredAt: { lt: ackCutoff },
+      OR: [{ deliveryAttempts: { gte: MAX_DELIVERY_ATTEMPTS } }, { expiresAt: { lte: now } }],
+    },
+    data: { status: "FAILED", result: NO_RESULT, completedAt: now },
   });
 }
 
@@ -61,7 +88,7 @@ export async function queueCommand(userId, deviceId, { type, payload, expiresInM
 
 export async function listCommands(userId, deviceId, { limit }) {
   await getOwnedDevice(userId, deviceId);
-  await expireStale(deviceId);
+  await sweepStale(deviceId);
   const commands = await prisma.command.findMany({
     where: { deviceId },
     orderBy: { createdAt: "desc" },
@@ -88,23 +115,39 @@ export async function cancelCommand(userId, deviceId, commandId, ip) {
 
 // ── Agent side (the device itself) ──────────────────────────────
 
-// Hand the device its pending commands and mark them DELIVERED in one SQL
-// statement (UPDATE ... RETURNING). If the device polls twice at the same
-// moment, each command is still handed out exactly once.
+// Hand the device its commands and mark them DELIVERED in one SQL statement
+// (UPDATE ... RETURNING), so two simultaneous polls never get the same one.
+// Included: new PENDING commands, plus DELIVERED ones that got no result
+// within ACK_TIMEOUT_MS and still have delivery attempts left.
 export async function claimPendingCommands(device) {
-  await expireStale(device.id);
+  await sweepStale(device.id);
   const now = new Date();
+  const ackCutoff = new Date(now.getTime() - ACK_TIMEOUT_MS);
   const claimed = await prisma.command.updateManyAndReturn({
-    where: { deviceId: device.id, status: "PENDING", expiresAt: { gt: now } },
-    data: { status: "DELIVERED", deliveredAt: now },
+    where: {
+      deviceId: device.id,
+      expiresAt: { gt: now },
+      OR: [
+        { status: "PENDING" },
+        { status: "DELIVERED", deliveredAt: { lt: ackCutoff }, deliveryAttempts: { lt: MAX_DELIVERY_ATTEMPTS } },
+      ],
+    },
+    data: { status: "DELIVERED", deliveredAt: now, deliveryAttempts: { increment: 1 } },
   });
   claimed.sort((a, b) => a.createdAt - b.createdAt); // oldest first, in the order they were sent
 
   for (const c of claimed) {
-    await logEvent({ userId: device.userId, deviceId: device.id, commandId: c.id, type: "COMMAND_DELIVERED" });
+    await logEvent({
+      userId: device.userId,
+      deviceId: device.id,
+      commandId: c.id,
+      type: "COMMAND_DELIVERED",
+      data: { attempt: c.deliveryAttempts },
+    });
   }
-  // The device needs only what to do, not the full record.
-  return claimed.map((c) => ({ id: c.id, type: c.type, payload: c.payload, expiresAt: c.expiresAt }));
+  // The device needs only what to do, not the full record. `attempt` > 1 tells
+  // it this is a re-send, so it can check whether it already ran the command.
+  return claimed.map((c) => ({ id: c.id, type: c.type, payload: c.payload, expiresAt: c.expiresAt, attempt: c.deliveryAttempts }));
 }
 
 // The device reports how a command went. Only its own DELIVERED commands

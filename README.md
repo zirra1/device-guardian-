@@ -201,10 +201,17 @@ Command lifecycle: `PENDING` → `DELIVERED` (device fetched it) → `SUCCEEDED`
 `FAILED`; or `EXPIRED` (not fetched in time) / `CANCELLED` (owner withdrew it or
 revoked the device).
 
+**Re-delivery**: if a device fetches a command but reports no result within
+5 minutes (crash, lost signal), the command is handed out again on its next
+poll, up to 3 attempts. After that, or once it expires, it becomes `FAILED`
+with `result.error = "no_result_from_device"`. Each delivered command carries
+`attempt`; agents must be idempotent and skip a command id they already
+finished. For `WIPE`, the agent should report `SUCCEEDED` just before wiping.
+
 **Agent** (`/api/agent`, used by the device itself, `Authorization: Bearer dg_...`)
 | Method | Path                            | Purpose |
 |--------|---------------------------------|---------|
-| GET    | `/commands`                     | Fetch pending commands (marks them `DELIVERED`, oldest first) |
+| GET    | `/commands`                     | Fetch pending (and timed-out) commands; marks them `DELIVERED`, oldest first |
 | POST   | `/commands/:commandId/result`   | `{ status: SUCCEEDED/FAILED, result?, location? }` |
 | POST   | `/location`                     | `{ latitude, longitude, accuracyMeters?, capturedAt? }`; **lost mode only** |
 
@@ -234,8 +241,6 @@ database are up, `503` if the database is unreachable.
 
 ## Known notes
 
-- A command stays `DELIVERED` if the device fetches it and then crashes before
-  reporting back. Re-delivery (or a "delivery timeout") is a possible addition.
 - Rate-limit counters are in memory, which is fine for one server process. With
   several instances, move them to a shared store such as Redis.
 
