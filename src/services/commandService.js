@@ -134,7 +134,8 @@ async function recordLostModeCheckIn(device, ip) {
     orderBy: { createdAt: "desc" },
   });
   if (last && last.ip === ip && Date.now() - last.createdAt.getTime() < LOST_CHECK_IN_EVERY_MS) return;
-  await logEvent({ userId: device.userId, deviceId: device.id, type: "LOST_MODE_CHECK_IN", ip });
+  const newIp = !last || last.ip !== ip;
+  await logEvent({ userId: device.userId, deviceId: device.id, type: "LOST_MODE_CHECK_IN", data: { newIp }, ip });
 }
 
 export async function hasPendingCommands(deviceId) {

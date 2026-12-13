@@ -129,3 +129,8 @@ th { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-s
 .dialog { background: var(--surface); border-radius: var(--radius); padding: 1.25rem; width: 100%; max-width: 460px; max-height: 90vh; overflow-y: auto; }
 .dialog-header { display: flex; justify-content: space-between; align-items: center; }
 .dialog-header .link-button, .alert .link-button { font-size: 1.4rem; line-height: 1; align-self: auto; }
+
+/* Account → Alerts */
+.button-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+.alert-status p { margin: 0 0 0.5rem; }
+.alert-status code { word-break: break-all; }

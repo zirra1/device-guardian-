@@ -61,6 +61,11 @@ enum EventType {
   LOST_MODE_CHECK_IN // a device in lost mode checked in: records the IP address it used
 }
 
+enum AlertChannel {
+  NTFY // ntfy.sh (or your own ntfy server): push notifications to the ntfy phone app
+  WEBHOOK // any HTTPS endpoint that takes JSON (Slack, Discord, Home Assistant, ...)
+}
+
 // ───────────── Models ─────────────
 
 model User {
@@ -75,6 +80,10 @@ model User {
   // Copied into every token. Increasing it (password change, "sign out
   // everywhere") makes all existing tokens invalid at once.
   tokenVersion     Int      @default(0) @map("token_version")
+  // Where to send alerts (see alertService). The URL is AES-256-GCM
+  // encrypted: an ntfy topic name works like a password.
+  alertChannel     AlertChannel? @map("alert_channel")
+  alertUrl         String?       @map("alert_url")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 

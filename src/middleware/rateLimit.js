@@ -53,3 +53,16 @@ export const createAgentLimiter = () =>
     legacyHeaders: false,
     handler: tooMany,
   });
+
+// "Send test alert": 5 per user per 15 minutes. Each one makes this server
+// send a request to an address the user chose, so it mustn't be usable as
+// a free request cannon.
+export const createAlertTestLimiter = () =>
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+    keyGenerator: (req) => req.user.id,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: tooMany,
+  });

@@ -7,6 +7,7 @@ import { healthRouter } from "./routes/health.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createDevicesRouter, createEventsRouter } from "./routes/devices.js";
 import { createAgentRouter } from "./routes/agent.js";
+import { createAlertsRouter } from "./routes/alerts.js";
 import { notFoundHandler } from "./middleware/notFound.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { env } from "./config/env.js";
@@ -45,6 +46,7 @@ export function createApp({ dashboardDir = DEFAULT_DASHBOARD_DIR } = {}) {
   app.use("/api/devices", createDevicesRouter());
   app.use("/api/events", createEventsRouter());
   app.use("/api/agent", createAgentRouter());
+  app.use("/api/alerts", createAlertsRouter());
 
   if (existsSync(dashboardDir)) serveDashboard(app, dashboardDir);
 

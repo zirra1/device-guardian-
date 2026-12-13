@@ -43,6 +43,8 @@ export function useTestEnv() {
   const as = (token) => ({
     get: (path) => request(app).get(path).set("Authorization", `Bearer ${token}`),
     post: (path, body = {}) => request(app).post(path).set("Authorization", `Bearer ${token}`).send(body),
+    put: (path, body = {}) => request(app).put(path).set("Authorization", `Bearer ${token}`).send(body),
+    delete: (path) => request(app).delete(path).set("Authorization", `Bearer ${token}`),
   });
 
   // Signs up, turns 2FA on, and logs in with 2FA. Returns the 2FA session
