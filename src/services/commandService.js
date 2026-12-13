@@ -1,5 +1,6 @@
 import { prisma } from "../config/database.js";
 import { badRequest, conflict, notFound } from "../utils/httpError.js";
+import { wakeDevice } from "./wakeService.js";
 import { logEvent } from "./eventService.js";
 import { getOwnedDevice } from "./deviceService.js";
 import { confirmSecondFactor } from "./mfaService.js";
@@ -83,6 +84,7 @@ export async function queueCommand(userId, deviceId, { type, payload, expiresInM
     data: { deviceId, type, payload, expiresAt: new Date(Date.now() + ttl * 60_000) },
   });
   await logEvent({ userId, deviceId, commandId: command.id, type: "COMMAND_QUEUED", data: { type }, ip });
+  wakeDevice(device); // deliver now instead of at the device's next check-in
   return publicCommand(command);
 }
 
@@ -133,6 +135,11 @@ async function recordLostModeCheckIn(device, ip) {
   });
   if (last && last.ip === ip && Date.now() - last.createdAt.getTime() < LOST_CHECK_IN_EVERY_MS) return;
   await logEvent({ userId: device.userId, deviceId: device.id, type: "LOST_MODE_CHECK_IN", ip });
+}
+
+export async function hasPendingCommands(deviceId) {
+  const count = await prisma.command.count({ where: { deviceId, status: "PENDING", expiresAt: { gt: new Date() } } });
+  return count > 0;
 }
 
 export async function claimPendingCommands(device, ip) {

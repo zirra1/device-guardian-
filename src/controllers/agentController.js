@@ -3,6 +3,7 @@ import * as commands from "../services/commandService.js";
 import { logEvent } from "../services/eventService.js";
 import { conflict } from "../utils/httpError.js";
 import { parseId } from "./validators.js";
+import { MAX_WAIT_SECONDS, waitForWake } from "../services/wakeService.js";
 
 const location = z
   .object({
@@ -26,6 +27,22 @@ const resultBody = z.object({
 
 export async function status(req, res) {
   res.json(await commands.agentStatus(req.device));
+}
+
+// Long polling: the agent asks "anything for me?" and the server holds the
+// request open for up to `timeout` seconds, answering the moment a command
+// is queued. So a command reaches the laptop within about a second, without
+// the agent asking every second.
+const waitQuery = z.object({ timeout: z.coerce.number().int().min(1).max(MAX_WAIT_SECONDS).default(MAX_WAIT_SECONDS) });
+
+export async function wait(req, res) {
+  const { timeout } = waitQuery.parse(req.query);
+  // A command may have been queued just before this wait started.
+  if (await commands.hasPendingCommands(req.device.id)) return res.json({ wake: true });
+  const disconnected = new AbortController();
+  res.on("close", () => disconnected.abort());
+  const wake = await waitForWake(req.device.id, timeout, disconnected.signal);
+  if (!res.writableEnded && !disconnected.signal.aborted) res.json({ wake });
 }
 
 export async function fetchCommands(req, res) {

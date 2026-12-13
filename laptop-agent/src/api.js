@@ -44,7 +44,18 @@ export class AgentApi {
     return this.request("POST", "/api/agent/location", location);
   }
 
-  async request(method, path, body) {
+  // Long polling: the server holds this request open for up to `seconds`
+  // and answers { wake: true } the moment a command is queued for this
+  // device. `signal` lets the agent stop waiting when it shuts down.
+  async waitForWake(seconds, signal) {
+    const timeout = AbortSignal.timeout((seconds + 15) * 1000);
+    const { wake } = await this.request("GET", `/api/agent/wait?timeout=${seconds}`, undefined, {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    return wake === true;
+  }
+
+  async request(method, path, body, { signal = AbortSignal.timeout(this.timeoutMs) } = {}) {
     let res;
     try {
       res = await this.fetch(this.baseUrl + path, {
@@ -57,7 +68,7 @@ export class AgentApi {
         body: body && JSON.stringify(body),
         // Never follow a redirect: it could carry the token to another server.
         redirect: "manual",
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal,
       });
     } catch (err) {
       throw new NetworkError(`Can't reach ${this.baseUrl} (${err.cause?.code ?? err.name ?? err.message})`);

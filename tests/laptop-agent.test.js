@@ -30,7 +30,10 @@ function fakePlatform() {
 }
 
 let server;
-afterEach(() => server?.close());
+afterEach(() => {
+  server?.closeAllConnections();
+  server?.close();
+});
 
 async function startLaptop(o, name = "MacBook") {
   server = createApp().listen(0, "127.0.0.1");
@@ -93,6 +96,24 @@ describe("laptop agent against the real server", () => {
     expect(cmd.status).toBe("SUCCEEDED");
   });
 
+  it("gets a command within seconds through long polling", async () => {
+    const o = await owner("laptop-instant");
+    const laptop = await startLaptop(o);
+    const stop = new AbortController();
+    const running = runAgent({ ...laptop, signal: stop.signal, log: () => {} });
+
+    // Wait until the first check-in is done and the agent is long-polling.
+    await until(() => laptop.state.data.lastContactAt);
+    await new Promise((r) => setTimeout(r, 200));
+    const sent = performance.now();
+    await o.api.post(`/api/devices/${laptop.device.id}/commands`, { type: "LOCK" });
+    await until(() => laptop.platform.calls.includes("lock"));
+    expect(performance.now() - sent).toBeLessThan(5_000); // not the 60-second poll
+
+    stop.abort();
+    expect(await running).toBe("stopped");
+  });
+
   it("stops for good when the device is revoked", async () => {
     const o = await owner("laptop-revoked");
     const laptop = await startLaptop(o);
@@ -104,3 +125,11 @@ describe("laptop agent against the real server", () => {
     expect(laptop.platform.calls).toContain("notify:Device Guardian stopped");
   });
 });
+
+async function until(check, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("condition never became true");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
