@@ -1,0 +1,45 @@
+# Runs the API with its own PostgreSQL:  docker compose up -d --build
+# Reads secrets from .env (copy .env.example and fill it in first).
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: guardian
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: device_guardian
+    volumes:
+      - pgdata:/var/lib/postgresql/data # data survives container restarts
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U guardian -d device_guardian"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    # No "ports:": the database is reachable only from the other containers.
+
+  migrate:
+    build: { context: ., target: migrate }
+    environment:
+      DATABASE_URL: postgresql://guardian:${POSTGRES_PASSWORD}@db:5432/device_guardian
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    build: { context: ., target: runtime }
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # Overrides the DATABASE_URL in .env, which points at localhost.
+      DATABASE_URL: postgresql://guardian:${POSTGRES_PASSWORD}@db:5432/device_guardian
+    ports:
+      # Only on this machine's loopback. Put a reverse proxy with HTTPS
+      # (Caddy, Nginx...) in front and set TRUST_PROXY=1.
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+volumes:
+  pgdata:

@@ -235,6 +235,31 @@ If a required variable is missing or malformed, the server refuses to start and
 lists which ones are wrong. `GET /health` returns `200` when the API and
 database are up, `503` if the database is unreachable.
 
+## Deployment (Docker)
+
+`docker-compose.yml` runs three containers:
+
+| Service   | What it does |
+|-----------|--------------|
+| `db`      | PostgreSQL 16, data in the `pgdata` volume, not exposed outside Docker |
+| `migrate` | Runs `prisma migrate deploy` once (applies pending migrations, never resets), then exits |
+| `api`     | The server, started only after `migrate` succeeds; runs as a non-root user with a health check |
+
+```bash
+cp .env.example .env        # fill in every value, including POSTGRES_PASSWORD
+docker compose up -d --build
+curl http://127.0.0.1:3000/health
+```
+
+The API listens on `127.0.0.1:3000` only. Expose it through a reverse proxy
+that terminates HTTPS (e.g. Caddy or Nginx) and set `TRUST_PROXY=1`. Never
+serve the API over plain HTTP on the internet: tokens and passwords travel in
+every request.
+
+The production image installs with `npm ci --omit=dev --omit=optional`, which
+leaves the Prisma CLI out (the server only needs the generated client), so the
+image is ~460 MB instead of ~840 MB.
+
 ## Roadmap
 
 - **Phase 1:** backend, auth, 2FA, device enrollment, command queue *(done)*
@@ -252,5 +277,6 @@ database are up, `503` if the database is unreachable.
   built-in type stripping, so no build step is needed.
 
 - `npm audit` flags a high-severity ReDoS in `effect`, a dependency of the
-  **Prisma CLI's** config loader (dev-time only, not shipped in the server). The
+  **Prisma CLI's** config loader (dev-time only; not present in the production
+  Docker image). The
   suggested fix downgrades Prisma to v6, so it's tracked rather than forced.

@@ -1,0 +1,10 @@
+# Keep secrets, local builds and unneeded files out of the image.
+node_modules
+src/generated
+.env
+.env.*
+!.env.example
+.git
+coverage
+tests
+*.log
