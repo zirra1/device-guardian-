@@ -3,7 +3,8 @@ import QRCode from "qrcode";
 import { prisma } from "../config/database.js";
 import { encrypt, decrypt, sha256, generateRecoveryCode, normalizeRecoveryCode } from "../utils/crypto.js";
 import { verifyPassword } from "../utils/password.js";
-import { signAccessToken, verifyMfaToken } from "../utils/tokens.js";
+import { verifyMfaToken } from "../utils/tokens.js";
+import { startSession } from "./sessionService.js";
 import { HttpError, badRequest, conflict, unauthorized } from "../utils/httpError.js";
 import { logEvent } from "./eventService.js";
 
@@ -165,7 +166,8 @@ export async function completeLogin({ mfaToken, code, recoveryCode, ip }) {
   await logEvent({ userId: user.id, type: "LOGIN_SUCCEEDED", data: { method }, ip });
 
   const recoveryCodesRemaining = await prisma.recoveryCode.count({ where: { userId: user.id, usedAt: null } });
-  return { accessToken: signAccessToken(user, { mfa: true }), tokenType: "Bearer", recoveryCodesRemaining };
+  const session = await startSession(user, { mfa: true, ip });
+  return { ...session, tokenType: "Bearer", recoveryCodesRemaining };
 }
 
 // Turning 2FA off needs the password AND a current code, so a stolen access

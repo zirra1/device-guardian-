@@ -1,6 +1,7 @@
 import { prisma } from "../config/database.js";
 import { hashPassword, verifyPassword, DUMMY_HASH } from "../utils/password.js";
-import { signAccessToken, signMfaToken } from "../utils/tokens.js";
+import { signMfaToken } from "../utils/tokens.js";
+import { endAllSessions, startSession } from "./sessionService.js";
 import { badRequest, conflict, forbidden, unauthorized } from "../utils/httpError.js";
 import { env } from "../config/env.js";
 import { logEvent } from "./eventService.js";
@@ -61,7 +62,8 @@ export async function logIn({ email, password, ip }) {
   }
 
   await logEvent({ userId: user.id, type: "LOGIN_SUCCEEDED", ip });
-  return { accessToken: signAccessToken(user, { mfa: false }), tokenType: "Bearer", user: publicUser(user) };
+  const session = await startSession(user, { mfa: false, ip });
+  return { ...session, tokenType: "Bearer", user: publicUser(user) };
 }
 
 // Used by requireUser: the user behind a token, or null if the account is
@@ -89,13 +91,16 @@ export async function changePassword(userId, { currentPassword, newPassword, cod
     where: { id: user.id },
     data: { passwordHash: await hashPassword(newPassword), tokenVersion: { increment: 1 } },
   });
+  await endAllSessions(user.id);
   await logEvent({ userId: user.id, type: "PASSWORD_CHANGED", ip });
-  // Same level of proof as the session that made the change.
-  return { accessToken: signAccessToken(updated, { mfa }), tokenType: "Bearer" };
+  // A new session for this browser, with the same level of proof as the one
+  // that made the change.
+  return { ...(await startSession(updated, { mfa, ip })), tokenType: "Bearer" };
 }
 
 // "Sign out everywhere": every existing token stops working, this one included.
 export async function revokeAllSessions(userId, ip) {
   await prisma.user.update({ where: { id: userId }, data: { tokenVersion: { increment: 1 } } });
+  await endAllSessions(userId);
   await logEvent({ userId, type: "SESSIONS_REVOKED", ip });
 }

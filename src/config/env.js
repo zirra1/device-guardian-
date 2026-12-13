@@ -23,6 +23,16 @@ const envSchema = z.object({
     .string()
     .regex(/^[0-9a-fA-F]{64}$/, "must be 64 hex characters (32 bytes)"),
 
+  // Dashboard sessions: a refresh token (in a cookie) keeps you signed in
+  // while you use the dashboard at least once every IDLE days, for at most
+  // MAX days after you signed in.
+  REFRESH_TOKEN_IDLE_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  REFRESH_TOKEN_MAX_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  // Send the cookie only over HTTPS. Defaults to true in production. Set it
+  // to false only if you serve the dashboard over plain http on a private
+  // network (browsers allow Secure cookies on http://localhost anyway).
+  COOKIE_SECURE: bool.optional(),
+
   BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
 
   // Number of reverse proxies (load balancer, Nginx, Render, etc.) in front of

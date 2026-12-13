@@ -1,3 +1,4 @@
+import { sendSession } from "../utils/sessionCookie.js";
 import { z } from "zod";
 import * as mfa from "../services/mfaService.js";
 import { recoveryCode, totpCode } from "./validators.js";
@@ -27,7 +28,7 @@ export async function enable(req, res) {
 
 export async function verifyLogin(req, res) {
   const body = verifyBody.parse(req.body);
-  res.json(await mfa.completeLogin({ ...body, ip: req.ip }));
+  sendSession(res, await mfa.completeLogin({ ...body, ip: req.ip }));
 }
 
 export async function disable(req, res) {

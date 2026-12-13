@@ -75,6 +75,12 @@ const RULES = {
     title: () => "Two-factor authentication was turned off",
     message: () => "If it wasn't you, sign in and turn it back on, then change your password.",
   },
+  REFRESH_TOKEN_REUSED: {
+    priority: "urgent",
+    title: () => "A dashboard sign-in was ended: its session token was used twice",
+    message: ({ event }) =>
+      `From IP address ${event.ip}. This can mean someone copied your session. If you didn't just switch browsers, change your password.`,
+  },
   RECOVERY_CODE_USED: {
     priority: "high",
     title: () => "A recovery code was used",

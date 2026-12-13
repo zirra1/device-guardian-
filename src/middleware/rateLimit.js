@@ -66,3 +66,14 @@ export const createAlertTestLimiter = () =>
     legacyHeaders: false,
     handler: tooMany,
   });
+
+// Session refresh: 60 per IP per 15 minutes. A dashboard tab refreshes about
+// every 15 minutes; this leaves room for many tabs and reloads.
+export const createRefreshLimiter = () =>
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 60,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: tooMany,
+  });

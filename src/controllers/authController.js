@@ -1,6 +1,8 @@
 import { z } from "zod";
 import * as authService from "../services/authService.js";
 import { normalizeEmail } from "../utils/email.js";
+import * as sessions from "../services/sessionService.js";
+import { clearSessionCookie, readSessionCookie, sendSession } from "../utils/sessionCookie.js";
 import { newPassword, recoveryCode, totpCode } from "./validators.js";
 
 // Normalise before validating so "  Me@Example.COM ", "ｍｅ@example.com" and
@@ -24,8 +26,7 @@ export async function signUp(req, res) {
 
 export async function logIn(req, res) {
   const body = logInBody.parse(req.body);
-  const result = await authService.logIn({ ...body, ip: req.ip });
-  res.json(result);
+  sendSession(res, await authService.logIn({ ...body, ip: req.ip }));
 }
 
 const changePasswordBody = z.object({
@@ -37,11 +38,29 @@ const changePasswordBody = z.object({
 
 export async function changePassword(req, res) {
   const body = changePasswordBody.parse(req.body);
-  res.json(await authService.changePassword(req.user.id, body, req.auth, req.ip));
+  sendSession(res, await authService.changePassword(req.user.id, body, req.auth, req.ip));
 }
 
 export async function logOutEverywhere(req, res) {
   await authService.revokeAllSessions(req.user.id, req.ip);
+  clearSessionCookie(res);
+  res.status(204).end();
+}
+
+// New access token from the refresh cookie (see sessionService).
+export async function refresh(req, res) {
+  try {
+    sendSession(res, { ...(await sessions.refreshSession(readSessionCookie(req), req.ip)), tokenType: "Bearer" });
+  } catch (err) {
+    clearSessionCookie(res); // a dead cookie is no use to the browser
+    throw err;
+  }
+}
+
+// Sign out on this browser. Needs no access token: it may have expired.
+export async function logOut(req, res) {
+  await sessions.endSession(readSessionCookie(req));
+  clearSessionCookie(res);
   res.status(204).end();
 }
 
