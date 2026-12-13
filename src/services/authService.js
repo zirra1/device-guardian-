@@ -1,6 +1,6 @@
 import { prisma } from "../config/database.js";
 import { hashPassword, verifyPassword, DUMMY_HASH } from "../utils/password.js";
-import { signAccessToken } from "../utils/tokens.js";
+import { signAccessToken, signMfaToken } from "../utils/tokens.js";
 import { conflict, forbidden, unauthorized } from "../utils/httpError.js";
 import { env } from "../config/env.js";
 import { logEvent } from "./eventService.js";
@@ -53,8 +53,12 @@ export async function logIn({ email, password, ip }) {
     throw unauthorized("Invalid email or password");
   }
 
-  // Step 4 adds the 2FA branch here: if user.totpEnabled, return a short-lived
-  // mfaToken instead of an access token.
+  // With 2FA on, a correct password only earns a short-lived mfaToken.
+  // The access token comes from POST /login/verify once the code checks out.
+  if (user.totpEnabled) {
+    return { mfaRequired: true, mfaToken: signMfaToken(user.id) };
+  }
+
   await logEvent({ userId: user.id, type: "LOGIN_SUCCEEDED", ip });
   return { accessToken: signAccessToken(user.id), tokenType: "Bearer", user: publicUser(user) };
 }

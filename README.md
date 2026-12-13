@@ -60,7 +60,8 @@ Defined in [`prisma/schema.prisma`](prisma/schema.prisma). Tables and columns ar
 
 | Table      | Key fields |
 |------------|------------|
-| `users`    | id, email (unique), passwordHash, totpSecret (encrypted), totpEnabled, createdAt |
+| `users`    | id, email (unique, normalised), passwordHash, totpSecret (encrypted), totpEnabled, totpLastUsedStep, createdAt |
+| `recovery_codes` | id, userId → users, codeHash (SHA-256), usedAt, createdAt |
 | `devices`  | id, userId → users, name, platform (`ANDROID`/`WINDOWS`/`MACOS`/`LINUX`), tokenHash (unique), lostMode, lastSeenAt, enrolledAt, revokedAt |
 | `commands` | id, deviceId → devices, type (`LOCATE`/`LOCK`/`ALARM`/`WIPE`/`LOST_MODE_ON`/`LOST_MODE_OFF`), payload (JSON), status (`PENDING`/`DELIVERED`/`SUCCEEDED`/`FAILED`/`EXPIRED`/`CANCELLED`), result (JSON), createdAt, deliveredAt, completedAt, expiresAt |
 | `events`   | id, userId, deviceId?, commandId?, type, data (JSON), ip, createdAt |
@@ -76,6 +77,16 @@ Deleting a user cascades to their devices, commands and events. Devices are norm
 - **Login is two-step**: a correct password returns a short-lived `mfaToken`
   that is only valid for the 2FA endpoint. The real access token is issued
   only after a valid TOTP code.
+- **2FA codes are single-use**: the last accepted TOTP time step is stored and
+  checked atomically, so a code (or a stolen one) can't be replayed, even by two
+  simultaneous requests. Codes are accepted ±30 s for clock drift.
+- **Recovery codes** (10, single-use, stored as SHA-256 hashes) let you log in if
+  the phone with your authenticator app is the one that was stolen. Print them
+  or keep them in a password manager, not on the phone.
+- **2FA lockout**: 5 wrong codes in 15 minutes locks code entry for that account,
+  whichever IP the attempts come from (plus a per-IP limit).
+- **Weakening 2FA needs more proof**: disabling needs the password and a code, so
+  a stolen access token alone can't turn 2FA off.
 - **Every query is scoped to the authenticated owner**, so user A can never see
   or command user B's device, even by guessing IDs.
 - **`WIPE` requires re-confirmation** (a fresh TOTP code in the request) because
@@ -138,11 +149,13 @@ queue without rewriting them.
 | Method | Path              | Auth          | Purpose |
 |--------|-------------------|---------------|---------|
 | POST   | `/signup`         | none          | Create account |
-| POST   | `/login`          | none          | Check password → `mfaToken` (or access token if 2FA not yet set up) |
-| POST   | `/login/verify`   | mfaToken      | Check TOTP code → access token |
+| POST   | `/login`          | none          | Check password → `mfaToken` if 2FA is on, otherwise an access token |
+| POST   | `/login/verify`   | mfaToken      | `code` (6 digits) or `recoveryCode` → access token |
 | GET    | `/me`             | user JWT      | Current user's profile |
 | POST   | `/2fa/setup`      | user JWT      | Generate TOTP secret + QR code |
-| POST   | `/2fa/enable`     | user JWT      | Confirm first code to turn 2FA on |
+| POST   | `/2fa/enable`     | user JWT      | Confirm first code → 2FA on, returns 10 recovery codes **once** |
+| POST   | `/2fa/disable`    | user JWT      | Needs password **and** a code |
+| POST   | `/2fa/recovery-codes` | user JWT  | Needs a code; replaces all recovery codes |
 
 **Devices** (`/api/devices`, used by the dashboard)
 | Method | Path                    | Auth     | Purpose |

@@ -27,3 +27,16 @@ export const createSignUpLimiter = () =>
     legacyHeaders: false,
     handler: tooMany,
   });
+
+// 2FA code entry: 10 failed attempts per IP per 15 minutes. (There is also a
+// per-account lockout in mfaService, which holds even if the attacker
+// switches IP addresses.)
+export const createMfaLimiter = () =>
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    skipSuccessfulRequests: true,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: tooMany,
+  });

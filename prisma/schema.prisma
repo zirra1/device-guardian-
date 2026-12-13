@@ -45,6 +45,10 @@ enum EventType {
   LOGIN_SUCCEEDED
   LOGIN_FAILED
   MFA_ENABLED
+  MFA_DISABLED
+  MFA_VERIFY_FAILED // wrong 2FA or recovery code
+  RECOVERY_CODE_USED
+  RECOVERY_CODES_REGENERATED
   DEVICE_ENROLLED
   DEVICE_REVOKED
   COMMAND_QUEUED
@@ -56,18 +60,37 @@ enum EventType {
 // ───────────── Models ─────────────
 
 model User {
-  id           String   @id @default(uuid()) @db.Uuid
-  email        String   @unique // stored normalised (NFKC, trimmed, lowercased); enforced by a CHECK constraint
-  passwordHash String   @map("password_hash")
-  totpSecret   String?  @map("totp_secret") // AES-256-GCM encrypted; null until 2FA setup
-  totpEnabled  Boolean  @default(false) @map("totp_enabled")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id               String   @id @default(uuid()) @db.Uuid
+  email            String   @unique // stored normalised (NFKC, trimmed, lowercased); enforced by a CHECK constraint
+  passwordHash     String   @map("password_hash")
+  totpSecret       String?  @map("totp_secret") // AES-256-GCM encrypted; null until 2FA setup
+  totpEnabled      Boolean  @default(false) @map("totp_enabled")
+  // TOTP time step (30-second window number) of the last accepted code.
+  // A code from this step or earlier is refused, so each code works only once.
+  totpLastUsedStep Int?     @map("totp_last_used_step")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
 
-  devices Device[]
-  events  Event[]
+  devices       Device[]
+  events        Event[]
+  recoveryCodes RecoveryCode[]
 
   @@map("users")
+}
+
+// One-time backup codes for when the authenticator app isn't available
+// (e.g. the phone it was on is the device that was stolen).
+model RecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  codeHash  String    @map("code_hash") // SHA-256; the code itself is shown once and never stored
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
+  @@map("recovery_codes")
 }
 
 model Device {
