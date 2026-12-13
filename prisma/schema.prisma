@@ -58,6 +58,7 @@ enum EventType {
   COMMAND_DELIVERED
   COMMAND_COMPLETED
   LOCATION_REPORTED
+  LOST_MODE_CHECK_IN // a device in lost mode checked in: records the IP address it used
 }
 
 // ───────────── Models ─────────────

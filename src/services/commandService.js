@@ -119,8 +119,25 @@ export async function cancelCommand(userId, deviceId, commandId, ip) {
 // (UPDATE ... RETURNING), so two simultaneous polls never get the same one.
 // Included: new PENDING commands, plus DELIVERED ones that got no result
 // within ACK_TIMEOUT_MS and still have delivery attempts left.
+export const LOST_CHECK_IN_EVERY_MS = 15 * 60 * 1000;
+
+// In lost mode, keep a trail of the IP addresses the device checks in from:
+// a laptop often can't report GPS, but its IP shows roughly where it is (your
+// internet provider or the police can trace it). Logged when the IP changes,
+// and otherwise at most every 15 minutes, so the log stays readable.
+async function recordLostModeCheckIn(device, ip) {
+  if (!device.lostMode) return;
+  const last = await prisma.event.findFirst({
+    where: { deviceId: device.id, type: "LOST_MODE_CHECK_IN" },
+    orderBy: { createdAt: "desc" },
+  });
+  if (last && last.ip === ip && Date.now() - last.createdAt.getTime() < LOST_CHECK_IN_EVERY_MS) return;
+  await logEvent({ userId: device.userId, deviceId: device.id, type: "LOST_MODE_CHECK_IN", ip });
+}
+
 export async function claimPendingCommands(device, ip) {
   await sweepStale(device.id);
+  await recordLostModeCheckIn(device, ip);
   const now = new Date();
   const ackCutoff = new Date(now.getTime() - ACK_TIMEOUT_MS);
   const claimed = await prisma.command.updateManyAndReturn({

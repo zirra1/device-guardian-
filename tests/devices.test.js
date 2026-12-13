@@ -192,6 +192,30 @@ describe("agent", () => {
     expect((await agent.post("/api/agent/location", { latitude: 200, longitude: 0 })).status).toBe(400);
   });
 
+  it("records a lost-mode IP trail, at most every 15 minutes per address", async () => {
+    const o = await owner("trail");
+    const { device, agent } = await enrolled(o, "Laptop");
+    // Read from the database: the owner's 15-minute session expires during this test.
+    const trail = () => prisma.event.findMany({ where: { deviceId: device.id, type: "LOST_MODE_CHECK_IN" } });
+
+    await agent.get("/api/agent/commands");
+    expect(await trail()).toHaveLength(0); // not lost: nothing recorded
+
+    await o.api.post(`/api/devices/${device.id}/commands`, { type: "LOST_MODE_ON" });
+    const [cmd] = (await agent.get("/api/agent/commands")).body.commands;
+    await agent.post(`/api/agent/commands/${cmd.id}/result`, { status: "SUCCEEDED" });
+
+    await agent.get("/api/agent/commands");
+    await agent.get("/api/agent/commands");
+    const first = await trail();
+    expect(first).toHaveLength(1);
+    expect(first[0].ip).toBeTruthy();
+
+    advance(16 * 60_000);
+    await agent.get("/api/agent/commands");
+    expect(await trail()).toHaveLength(2);
+  });
+
   it("tells the agent who it is and restores its lost-mode settings", async () => {
     const o = await owner("me");
     const { device, agent } = await enrolled(o, "Work phone");
