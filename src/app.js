@@ -2,6 +2,8 @@ import express from "express";
 import helmet from "helmet";
 import { healthRouter } from "./routes/health.js";
 import { createAuthRouter } from "./routes/auth.js";
+import { createDevicesRouter, createEventsRouter } from "./routes/devices.js";
+import { createAgentRouter } from "./routes/agent.js";
 import { notFoundHandler } from "./middleware/notFound.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { env } from "./config/env.js";
@@ -17,9 +19,9 @@ export function createApp() {
 
   app.use("/health", healthRouter);
   app.use("/api/auth", createAuthRouter());
-  // Coming next:
-  // app.use("/api/devices", devicesRouter);
-  // app.use("/api/agent", agentRouter);
+  app.use("/api/devices", createDevicesRouter());
+  app.use("/api/events", createEventsRouter());
+  app.use("/api/agent", createAgentRouter());
 
   app.use(notFoundHandler); // must come after all routes
   app.use(errorHandler); // must be last

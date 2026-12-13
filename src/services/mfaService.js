@@ -98,6 +98,14 @@ async function verifySecondFactor(user, { code, recoveryCode }, ip) {
 
 // ── Public operations ───────────────────────────────────────────
 
+// Fresh proof for a sensitive action (wipe, revoke a device): a current 2FA
+// code or a recovery code, with the same lockout and single-use rules.
+export async function confirmSecondFactor(userId, factors, ip) {
+  const user = await loadUser(userId);
+  if (!user.totpEnabled) throw conflict("Two-factor authentication is not enabled");
+  return verifySecondFactor(user, factors, ip);
+}
+
 // Step 1 of turning 2FA on: create a secret and show it as a QR code.
 // 2FA isn't active until the user proves their app works (enable2fa).
 export async function setup2fa(userId) {
@@ -153,7 +161,7 @@ export async function completeLogin({ mfaToken, code, recoveryCode, ip }) {
   await logEvent({ userId: user.id, type: "LOGIN_SUCCEEDED", data: { method }, ip });
 
   const recoveryCodesRemaining = await prisma.recoveryCode.count({ where: { userId: user.id, usedAt: null } });
-  return { accessToken: signAccessToken(user.id), tokenType: "Bearer", recoveryCodesRemaining };
+  return { accessToken: signAccessToken(user.id, { mfa: true }), tokenType: "Bearer", recoveryCodesRemaining };
 }
 
 // Turning 2FA off needs the password AND a current code, so a stolen access

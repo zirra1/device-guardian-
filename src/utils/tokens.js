@@ -8,9 +8,11 @@ const ISSUER = "device-guardian";
 const AUDIENCE = "device-guardian-api";
 
 // Access token for a signed-in user. `typ` stops a different kind of token
-// (e.g. the upcoming 2FA step token) from being accepted as an access token.
-export function signAccessToken(userId) {
-  return jwt.sign({ typ: "access" }, env.JWT_SECRET, {
+// (e.g. the 2FA step token) from being accepted as an access token.
+// `mfa` records whether a second factor was checked to get this token; device
+// routes only accept tokens where it is true.
+export function signAccessToken(userId, { mfa }) {
+  return jwt.sign({ typ: "access", mfa: mfa === true }, env.JWT_SECRET, {
     algorithm: ALGORITHM,
     subject: userId,
     issuer: ISSUER,
@@ -19,7 +21,7 @@ export function signAccessToken(userId) {
   });
 }
 
-// Returns the user id, or throws if the token is invalid, expired or the wrong type.
+// Returns { userId, mfa }, or throws if the token is invalid, expired or the wrong type.
 export function verifyAccessToken(token) {
   const payload = jwt.verify(token, env.JWT_SECRET, {
     algorithms: [ALGORITHM],
@@ -29,7 +31,7 @@ export function verifyAccessToken(token) {
   if (payload.typ !== "access" || typeof payload.sub !== "string") {
     throw new Error("Not an access token");
   }
-  return payload.sub;
+  return { userId: payload.sub, mfa: payload.mfa === true };
 }
 
 // Short-lived token proving "password was correct, 2FA still pending".

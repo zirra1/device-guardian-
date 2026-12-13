@@ -41,3 +41,8 @@ export function generateRecoveryCode() {
 
 // Accept "K7M2P-X9QBR", "k7m2px9qbr", "k7m2p x9qbr"...
 export const normalizeRecoveryCode = (code) => code.toLowerCase().replace(/[\s-]/g, "");
+
+// Device token: "dg_" + 32 random bytes. The prefix makes it obvious what a
+// leaked string is (and lets secret scanners on GitHub etc. spot it); the
+// random part is 256 bits, so a fast SHA-256 hash is enough to store it.
+export const generateDeviceToken = () => `dg_${randomBytes(32).toString("base64url")}`;

@@ -60,7 +60,7 @@ export async function logIn({ email, password, ip }) {
   }
 
   await logEvent({ userId: user.id, type: "LOGIN_SUCCEEDED", ip });
-  return { accessToken: signAccessToken(user.id), tokenType: "Bearer", user: publicUser(user) };
+  return { accessToken: signAccessToken(user.id, { mfa: false }), tokenType: "Bearer", user: publicUser(user) };
 }
 
 export async function getUserById(id) {

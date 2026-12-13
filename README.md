@@ -87,6 +87,19 @@ Deleting a user cascades to their devices, commands and events. Devices are norm
   whichever IP the attempts come from (plus a per-IP limit).
 - **Weakening 2FA needs more proof**: disabling needs the password and a code, so
   a stolen access token alone can't turn 2FA off.
+- **Device control requires 2FA**: device routes refuse accounts without 2FA,
+  and refuse access tokens that weren't issued by a 2FA login (each token
+  carries an `mfa` claim). Revoking a device or sending `WIPE` additionally
+  needs a fresh code.
+- **Location is collected only when you ask**: a `LOCATE` command, or periodic
+  reports while you have turned on lost mode. The server refuses periodic
+  locations from a device that isn't in lost mode.
+- **Devices are isolated**: a device token can only fetch and answer that
+  device's commands, revoked devices' tokens stop working immediately, and agent
+  traffic is rate-limited per device (120 requests / 15 min).
+- **Commands are handed out exactly once**: fetching uses a single
+  `UPDATE ... RETURNING` statement, so simultaneous polls can't both receive a
+  command, and a result can only be reported once.
 - **Every query is scoped to the authenticated owner**, so user A can never see
   or command user B's device, even by guessing IDs.
 - **`WIPE` requires re-confirmation** (a fresh TOTP code in the request) because
@@ -143,7 +156,9 @@ The **routes → controllers → services** split keeps HTTP concerns separate f
 business rules, so the same service functions can later back a WebSocket or job
 queue without rewriting them.
 
-## API (planned for Phase 1)
+## API
+
+All bodies are JSON. Errors are always `{ "error": { "message", "details"? } }`.
 
 **Auth** (`/api/auth`)
 | Method | Path              | Auth          | Purpose |
@@ -157,20 +172,41 @@ queue without rewriting them.
 | POST   | `/2fa/disable`    | user JWT      | Needs password **and** a code |
 | POST   | `/2fa/recovery-codes` | user JWT  | Needs a code; replaces all recovery codes |
 
-**Devices** (`/api/devices`, used by the dashboard)
-| Method | Path                    | Auth     | Purpose |
-|--------|-------------------------|----------|---------|
-| POST   | `/`                     | user JWT | Enroll a device → returns its device token **once** |
-| GET    | `/`                     | user JWT | List my devices |
-| POST   | `/:id/commands`         | user JWT | Queue a command for one of my devices |
-| GET    | `/:id/commands`         | user JWT | Command history |
-| GET    | `/:id/events`           | user JWT | Activity log |
+**Devices** (`/api/devices`, used by the dashboard). Every route needs a user JWT
+from a **2FA login** (2FA must be enabled on the account).
+| Method | Path                                  | Purpose |
+|--------|---------------------------------------|---------|
+| POST   | `/`                                   | Enroll `{ name, platform }` → device + device token **once** |
+| GET    | `/` (`?includeRevoked=true`)          | List my devices |
+| GET    | `/:deviceId`                          | One device |
+| POST   | `/:deviceId/revoke`                   | Revoke; needs `code` or `recoveryCode` |
+| POST   | `/:deviceId/commands`                 | Queue a command (see below) |
+| GET    | `/:deviceId/commands` (`?limit=`)     | Command history, newest first |
+| POST   | `/:deviceId/commands/:commandId/cancel` | Withdraw a command the device hasn't fetched |
+| GET    | `/:deviceId/events` (`?limit=&before=`) | Device activity log |
 
-**Agent** (`/api/agent`, used by the device itself)
-| Method | Path                     | Auth         | Purpose |
-|--------|--------------------------|--------------|---------|
-| GET    | `/commands`              | device token | Fetch pending commands (marks them delivered) |
-| POST   | `/commands/:id/result`   | device token | Report success/failure + result data |
+`GET /api/events` (same auth) returns the whole account's activity log.
+
+**Commands**: `{ "type": ..., "payload"?: ..., "expiresInMinutes"?: 1–10080 }`
+| Type | Payload | Default expiry | Notes |
+|------|---------|----------------|-------|
+| `LOCATE` | none | 1 h | Result must include `location` |
+| `ALARM` | `{ durationSeconds: 5–600 = 60 }` | 1 h | |
+| `LOCK` | `{ message?, contactPhone? }` | 24 h | Shown on the lock screen |
+| `LOST_MODE_ON` | `{ message?, contactPhone?, locationIntervalSeconds: 60–3600 = 300 }` | 7 days | Enables periodic location reports |
+| `LOST_MODE_OFF` | none | 7 days | |
+| `WIPE` | none | 7 days | Needs `code` or `recoveryCode` in the body |
+
+Command lifecycle: `PENDING` → `DELIVERED` (device fetched it) → `SUCCEEDED` /
+`FAILED`; or `EXPIRED` (not fetched in time) / `CANCELLED` (owner withdrew it or
+revoked the device).
+
+**Agent** (`/api/agent`, used by the device itself, `Authorization: Bearer dg_...`)
+| Method | Path                            | Purpose |
+|--------|---------------------------------|---------|
+| GET    | `/commands`                     | Fetch pending commands (marks them `DELIVERED`, oldest first) |
+| POST   | `/commands/:commandId/result`   | `{ status: SUCCEEDED/FAILED, result?, location? }` |
+| POST   | `/location`                     | `{ latitude, longitude, accuracyMeters?, capturedAt? }`; **lost mode only** |
 
 ## Getting started
 
@@ -190,13 +226,18 @@ database are up, `503` if the database is unreachable.
 
 ## Roadmap
 
-- **Phase 1:** backend, auth, 2FA, device enrollment, command queue *(this repo)*
+- **Phase 1:** backend, auth, 2FA, device enrollment, command queue *(done)*
 - **Phase 2:** web dashboard
 - **Phase 3:** Android agent
 - **Phase 4:** laptop agent (Windows/macOS/Linux)
 - **Phase 5:** push delivery, lost-mode tracking cadence, notifications
 
 ## Known notes
+
+- A command stays `DELIVERED` if the device fetches it and then crashes before
+  reporting back. Re-delivery (or a "delivery timeout") is a possible addition.
+- Rate-limit counters are in memory, which is fine for one server process. With
+  several instances, move them to a shared store such as Redis.
 
 - The Prisma 7 client is generated as TypeScript. Node 22 runs it directly via
   built-in type stripping, so no build step is needed.

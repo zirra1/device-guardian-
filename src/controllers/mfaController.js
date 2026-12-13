@@ -1,8 +1,7 @@
 import { z } from "zod";
 import * as mfa from "../services/mfaService.js";
+import { recoveryCode, totpCode } from "./validators.js";
 
-const totpCode = z.string().regex(/^\d{6}$/, "Code must be 6 digits");
-const recoveryCode = z.string().min(10).max(20);
 
 // Either a 6-digit code from the app or a recovery code, never both.
 const secondFactor = {

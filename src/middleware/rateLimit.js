@@ -40,3 +40,16 @@ export const createMfaLimiter = () =>
     legacyHeaders: false,
     handler: tooMany,
   });
+
+// Agent traffic, counted per device (not per IP: phones change networks).
+// 120 requests per 15 minutes is plenty for polling every 30 s plus lost-mode
+// location reports, and caps damage from a leaked device token.
+export const createAgentLimiter = () =>
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 120,
+    keyGenerator: (req) => `device:${req.device.id}`,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: tooMany,
+  });
