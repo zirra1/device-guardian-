@@ -1,0 +1,16 @@
+{
+  "name": "device-guardian-laptop-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Device Guardian agent for macOS, Windows and Linux laptops",
+  "type": "module",
+  "bin": {
+    "dg-agent": "bin/dg-agent.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

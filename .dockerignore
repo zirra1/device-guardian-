@@ -9,3 +9,5 @@ src/generated
 coverage
 tests
 *.log
+android
+laptop-agent

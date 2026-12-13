@@ -11,8 +11,8 @@ devices, and switch a device into **lost mode** for heavier tracking.
 > an audit log.
 
 This repository contains **Phase 1 (backend and authentication)**,
-**Phase 2 (the web dashboard)** and **Phase 3 (the Android agent)**. The laptop
-agent comes next.
+**Phase 2 (the web dashboard)**, **Phase 3 (the Android agent)** and
+**Phase 4 (the laptop agent for macOS, Windows and Linux)**.
 
 ---
 
@@ -161,6 +161,10 @@ device-guardian/
 │   ├── app/src/main/        # The app: manifest, Kotlin code, layouts
 │   ├── app/src/test/        # Unit tests, plus a test against a live server
 │   └── scripts/live-test.mjs # Sets up that live test and checks what the server recorded
+├── laptop-agent/            # Phase 4: laptop agent (Node.js, no dependencies)
+│   ├── bin/dg-agent.js      # Command line: enroll, install-service, status, check, run, unenroll
+│   ├── src/platform/        # macOS, Windows and Linux commands for lock, alarm, location
+│   └── test/                # node:test unit tests (npm run agent:test)
 ├── dashboard/               # Phase 2: React web dashboard (its own package.json)
 │   ├── src/api.js           # fetch wrapper: adds the token, turns errors into ApiError
 │   ├── src/auth.jsx         # Login state (sessionStorage), auto sign-out on expired sessions
@@ -241,6 +245,11 @@ finished. For `WIPE`, the agent should report `SUCCEEDED` just before wiping.
 | GET    | `/commands`                     | Fetch pending (and timed-out) commands; marks them `DELIVERED`, oldest first |
 | POST   | `/commands/:commandId/result`   | `{ status: SUCCEEDED/FAILED, result?, location? }` |
 | POST   | `/location`                     | `{ latitude, longitude, accuracyMeters?, capturedAt? }`; **lost mode only** |
+
+While a device is in lost mode, its check-ins are also logged as
+`LOST_MODE_CHECK_IN` events with the IP address it used (when the address
+changes, otherwise at most every 15 minutes): a trail of where it has been
+online, even without GPS.
 
 ## Getting started
 
@@ -405,6 +414,96 @@ the server recorded. Delete the test account afterwards.
   phone; test Locate, Alarm, Lock and lost mode there before relying on it,
   and **test Wipe only on a phone you're prepared to erase**.
 
+## Laptop agent
+
+`laptop-agent/` is a small Node.js program (Node 22 or newer, **no
+dependencies**) that runs in the background on your Mac, Windows or Linux
+laptop, as your own user: it never needs administrator rights.
+
+**Set it up** (on the laptop, in a copy of this project)
+
+1. In the dashboard, enroll a device with platform macOS, Windows or Linux.
+   The dialog shows the exact command, for example:
+
+   ```bash
+   node laptop-agent/bin/dg-agent.js enroll --server https://guardian.example.com
+   ```
+
+   It asks for the token with the input hidden, instead of taking it as an
+   argument, so the token doesn't end up in your shell history. It checks
+   the token with the server, and refuses a token enrolled for another
+   platform. For a server on your own network over plain `http://` (like
+   `http://localhost:3000` while you develop), add `--allow-http`.
+
+2. Start it at every login:
+
+   ```bash
+   node laptop-agent/bin/dg-agent.js install-service
+   ```
+
+   This creates a **LaunchAgent** on macOS, a **systemd user service** on
+   Linux, or a **Task Scheduler task** ("at log on") on Windows. `--print`
+   shows what it would create, without changing anything.
+
+Other commands: `status`, `check` (one check-in now), `run` (in the
+terminal, Ctrl+C stops), `uninstall-service`, `unenroll --yes`.
+
+**What each command does on a laptop**
+
+| Command | macOS | Windows | Linux |
+|---------|-------|---------|-------|
+| `LOCATE` | Not available: macOS doesn't give location to background command-line programs | Windows location service ("Let desktop apps access your location") | GeoClue (`geoclue-2` package) |
+| `ALARM` | Full volume, unmuted; your volume is restored afterwards | Volume up, plays the Windows alarm sound | Full volume via `pactl`, plays a freedesktop sound |
+| `LOCK` | Puts the display to sleep (locks if "Require password … Immediately" is set) | Locks the session | Tries `loginctl`, `xdg-screensaver` and others |
+| `LOST_MODE_ON` | Shows the message as a notification, repeats it at the interval, reports location where available | same | same |
+| `WIPE` | Refused, with advice: turn on **FileVault / BitLocker / LUKS** | same | same |
+
+`LOCATE` also reports the battery level and, where the system allows it, the
+Wi-Fi name. Even without location, **lost mode records the IP address** of
+each check-in, shown in the device's activity log.
+
+**How it works**
+
+- Checks in **every minute** (more often in lost mode if its interval is
+  shorter), with a full check every 15 minutes. After errors it waits longer
+  each time (1, 2, 4, 8 … up to 15 minutes).
+- It uses the same check-in design as the Android agent: reports are saved
+  before sending, the alarm doesn't ring twice for a re-sent command, and the
+  server decides lost mode.
+- When the device is revoked in the dashboard, it shows a notification and
+  stops for good. The login service doesn't restart a clean exit.
+- It works only while you're logged in (also with the screen locked). That
+  covers a laptop stolen while asleep or locked, not one that has been
+  switched off and wiped.
+
+**Security decisions**
+
+- The token is kept in the **system's secret storage**: the macOS Keychain,
+  Windows DPAPI (encrypted for your Windows account), or the Linux desktop
+  keyring. Where none is available, it goes in a file only your user can
+  read, and the agent warns you. Settings live in `agent.json` (permissions
+  `600`).
+- `https://` is required unless you pass `--allow-http`, and the agent never
+  follows redirects.
+- System commands get their arguments as a list, never through a shell, and
+  messages reach PowerShell and AppleScript as variables or arguments, never
+  pasted into the script. So a lost-mode message can't run commands.
+- No wipe: erasing a computer needs administrator rights the agent
+  deliberately doesn't have. Disk encryption protects a stolen laptop's data
+  better than a remote wipe that may never arrive.
+
+**Tests**
+
+```bash
+npm run agent:test     # the agent's own unit tests (node:test)
+npm test               # includes tests/laptop-agent.test.js: the agent's real
+                       # check-in code against the real API and database
+```
+
+The macOS and Windows commands haven't been run on those systems yet (the
+development machine is Linux). Try `node laptop-agent/bin/dg-agent.js check`
+with a Lock and an Alarm queued to check them on your own laptop.
+
 ## Deployment (Docker)
 
 `docker-compose.yml` runs three containers:
@@ -439,7 +538,7 @@ image is ~460 MB instead of ~840 MB.
 - **Phase 1:** backend, auth, 2FA, device enrollment, command queue *(done)*
 - **Phase 2:** web dashboard *(done)*
 - **Phase 3:** Android agent *(done)*
-- **Phase 4:** laptop agent (Windows/macOS/Linux)
+- **Phase 4:** laptop agent (Windows/macOS/Linux) *(done)*
 - **Phase 5:** push delivery, lost-mode tracking cadence, notifications
 
 ## Known notes
