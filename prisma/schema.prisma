@@ -41,6 +41,7 @@ enum CommandStatus {
 
 enum EventType {
   USER_SIGNED_UP
+  SIGNUP_ATTEMPT_EXISTING_EMAIL // someone tried to register an email that already has an account
   LOGIN_SUCCEEDED
   LOGIN_FAILED
   MFA_ENABLED
@@ -56,7 +57,7 @@ enum EventType {
 
 model User {
   id           String   @id @default(uuid()) @db.Uuid
-  email        String   @unique // stored lowercased
+  email        String   @unique // stored normalised (NFKC, trimmed, lowercased); enforced by a CHECK constraint
   passwordHash String   @map("password_hash")
   totpSecret   String?  @map("totp_secret") // AES-256-GCM encrypted; null until 2FA setup
   totpEnabled  Boolean  @default(false) @map("totp_enabled")

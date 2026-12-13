@@ -84,6 +84,18 @@ Deleting a user cascades to their devices, commands and events. Devices are norm
 - Login and 2FA endpoints are **rate-limited** (login: 10 failed attempts per IP
   per 15 min; sign-up: 5 per IP per hour). Behind a reverse proxy, set
   `TRUST_PROXY` so limits apply to the real client IP.
+- **Duplicate emails** are blocked at three levels: the app normalises every
+  email (Unicode NFKC, trim, lowercase) and only accepts plain ASCII, so
+  `Me@X.com`, `ｍｅ@x.com` and look-alike letters from other alphabets can't
+  create a second account; the `UNIQUE` index rejects exact repeats, including
+  two simultaneous sign-ups; and a `CHECK` constraint makes PostgreSQL itself
+  refuse any email that isn't normalised. A repeat sign-up gets a vague `409`,
+  takes the same time as a real one, and logs `SIGNUP_ATTEMPT_EXISTING_EMAIL`
+  on the existing account.
+- **Sign-up can be closed**: `SIGNUP_ENABLED=false`, or `SIGNUP_ALLOWED_EMAILS`
+  to list the only emails allowed to register. For a personal system, close it
+  once your account exists: that also stops anyone probing which emails are
+  registered.
 - **Login doesn't reveal which emails exist**: unknown email and wrong password
   return the same `401`, and take the same time (a dummy bcrypt compare runs
   for unknown emails).

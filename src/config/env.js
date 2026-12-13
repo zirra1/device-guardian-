@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { normalizeEmail } from "../utils/email.js";
+
+// z.coerce.boolean() would turn the string "false" into true, so parse explicitly.
+const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 
 // Every environment variable the app needs, with its type and rules.
 // Parsing happens once at startup: a missing or malformed value stops the
@@ -25,6 +29,14 @@ const envSchema = z.object({
   // the app. Needed so req.ip is the real client IP, which rate limiting uses.
   // 0 = the app is reached directly.
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+
+  // Sign-up controls. This is a personal system: once your account exists,
+  // set SIGNUP_ENABLED=false, or list the only emails allowed to register.
+  SIGNUP_ENABLED: bool.default("true"),
+  SIGNUP_ALLOWED_EMAILS: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v.split(",").map(normalizeEmail).filter(Boolean) : [])),
 });
 
 const parsed = envSchema.safeParse(process.env);

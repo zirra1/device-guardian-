@@ -1,8 +1,15 @@
 import { z } from "zod";
 import * as authService from "../services/authService.js";
+import { normalizeEmail } from "../utils/email.js";
 
-// Normalise before validating so "  Me@Example.COM " and "me@example.com" are one account.
-const email = z.string().trim().toLowerCase().max(254).pipe(z.email("Invalid email address"));
+// Normalise before validating so "  Me@Example.COM ", "ｍｅ@example.com" and
+// "me@example.com" are all one account. z.email() then rejects anything that
+// isn't plain ASCII, which blocks look-alike letters from other alphabets.
+const email = z
+  .string()
+  .max(254)
+  .transform(normalizeEmail)
+  .pipe(z.email("Invalid email address"));
 
 // bcrypt only looks at the first 72 bytes of a password and silently ignores the
 // rest, so longer passwords are rejected instead of being quietly truncated.
