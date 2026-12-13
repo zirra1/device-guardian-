@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import { Link } from "react-router";
 import { useAuth } from "../auth.jsx";
 import { usePolling } from "../hooks.js";
 import { PLATFORM_LABELS, isOnline, timeAgo } from "../format.js";
-import { Badge, CopyButton, Dialog, ErrorBox, Field, SelectField, Spinner } from "../components/ui.jsx";
+import { Alert, Badge, CopyButton, Dialog, ErrorBox, Field, SelectField, Spinner } from "../components/ui.jsx";
 
 export default function Devices() {
   const { api } = useAuth();
@@ -99,22 +100,80 @@ function EnrollDialog({ onClose, onEnrolled }) {
 // The device token exists only in this response: the server keeps just a hash.
 function TokenDialog({ result, onClose }) {
   const [copied, setCopied] = useState(false);
+  const isAndroid = result.device.platform === "ANDROID";
   return (
     <Dialog title={`${result.device.name} enrolled`} onClose={() => copied && onClose()}>
       <p>
-        <strong>Copy this device token now. It won't be shown again.</strong> Paste it into the Device Guardian agent on{" "}
-        {result.device.name}. Anyone with this token can act as the device, so don't share it.
+        <strong>Save this device token now. It won't be shown again.</strong> Anyone with it can act as{" "}
+        {result.device.name}, so don't share it.
       </p>
+      {isAndroid && <EnrollQr token={result.deviceToken} />}
       <code className="token">{result.deviceToken}</code>
       <div className="row">
         <CopyButton text={result.deviceToken} label="Copy token" />
       </div>
       <label className="checkbox">
-        <input type="checkbox" checked={copied} onChange={(e) => setCopied(e.target.checked)} /> I've copied the token
+        <input type="checkbox" checked={copied} onChange={(e) => setCopied(e.target.checked)} />{" "}
+        {isAndroid ? "I've scanned or copied the token" : "I've copied the token"}
       </label>
       <button disabled={!copied} onClick={onClose}>
         Done
       </button>
     </Dialog>
+  );
+}
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+// A QR code holding a deviceguardian://enroll link with the server address and
+// the token. Scanning it with the phone's camera opens the Android agent with
+// both fields filled in. It is drawn here in the browser: the token is never
+// sent anywhere else.
+function EnrollQr({ token }) {
+  const [server, setServer] = useState(window.location.origin);
+  const [qr, setQr] = useState(null);
+
+  let host = "";
+  try {
+    host = new URL(server).hostname;
+  } catch {
+    // invalid address: no QR until it's fixed
+  }
+  const valid = host !== "" && /^https?:\/\//.test(server);
+
+  useEffect(() => {
+    if (!valid) return setQr(null);
+    const link = `deviceguardian://enroll?server=${encodeURIComponent(server.replace(/\/+$/, ""))}&token=${encodeURIComponent(token)}`;
+    let cancelled = false;
+    QRCode.toDataURL(link, { width: 240, margin: 1, errorCorrectionLevel: "M" })
+      .then((url) => !cancelled && setQr(url))
+      .catch(() => !cancelled && setQr(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [server, token, valid]);
+
+  return (
+    <>
+      <p className="muted">Scan this with the phone's camera to open the Device Guardian app with everything filled in.</p>
+      <Field
+        label="Server address, as the phone will reach it"
+        value={server}
+        onChange={(e) => setServer(e.target.value.trim())}
+        spellCheck={false}
+      />
+      {LOCAL_HOSTS.has(host) && (
+        <Alert type="warning">
+          The phone can't reach <code>{host}</code>: that name means "this computer" on every device. Use this
+          computer's Wi-Fi address instead, e.g. <code>http://192.168.1.20:3000</code> (on a Mac: System Settings → Wi-Fi →
+          Details → IP address). The phone must be on the same Wi-Fi.
+        </Alert>
+      )}
+      {qr && (
+        <div className="qr">
+          <img src={qr} width={240} height={240} alt="Enrollment QR code" />
+        </div>
+      )}
+    </>
   );
 }
