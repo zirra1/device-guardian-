@@ -180,3 +180,22 @@ export async function reportResult(device, commandId, { status, result, location
 
   return publicCommand(updated);
 }
+
+// What the agent needs to know about itself: used at enrollment to check the
+// token, and after a reboot or reinstall to restore lost mode. The lost-mode
+// settings (message, contact phone, report interval) come from the latest
+// LOST_MODE_ON the device carried out.
+export async function agentStatus(device) {
+  let lostModeSettings = null;
+  if (device.lostMode) {
+    const last = await prisma.command.findFirst({
+      where: { deviceId: device.id, type: "LOST_MODE_ON", status: "SUCCEEDED" },
+      orderBy: { completedAt: "desc" },
+    });
+    lostModeSettings = last?.payload ?? null;
+  }
+  return {
+    device: { id: device.id, name: device.name, platform: device.platform, lostMode: device.lostMode },
+    lostModeSettings,
+  };
+}

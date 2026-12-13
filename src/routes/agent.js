@@ -9,6 +9,7 @@ export function createAgentRouter() {
   const router = Router();
   router.use(requireDevice, createAgentLimiter());
 
+  router.get("/me", agent.status);
   router.get("/commands", agent.fetchCommands);
   router.post("/commands/:commandId/result", agent.postResult);
   router.post("/location", agent.postLocation);

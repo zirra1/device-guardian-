@@ -191,6 +191,28 @@ describe("agent", () => {
     expect((await agent.post("/api/agent/location", point)).status).toBe(204);
     expect((await agent.post("/api/agent/location", { latitude: 200, longitude: 0 })).status).toBe(400);
   });
+
+  it("tells the agent who it is and restores its lost-mode settings", async () => {
+    const o = await owner("me");
+    const { device, agent } = await enrolled(o, "Work phone");
+
+    expect((await as("dg_wrong").get("/api/agent/me")).status).toBe(401);
+    const before = await agent.get("/api/agent/me");
+    expect(before.status).toBe(200);
+    expect(before.body).toEqual({
+      device: { id: device.id, name: "Work phone", platform: "ANDROID", lostMode: false },
+      lostModeSettings: null,
+    });
+
+    const payload = { message: "Please call", contactPhone: "+15550100", locationIntervalSeconds: 120 };
+    await o.api.post(`/api/devices/${device.id}/commands`, { type: "LOST_MODE_ON", payload });
+    const [cmd] = (await agent.get("/api/agent/commands")).body.commands;
+    await agent.post(`/api/agent/commands/${cmd.id}/result`, { status: "SUCCEEDED" });
+
+    const after = await agent.get("/api/agent/me");
+    expect(after.body.device.lostMode).toBe(true);
+    expect(after.body.lostModeSettings).toEqual(payload);
+  });
 });
 
 describe("revoking a device", () => {

@@ -24,6 +24,10 @@ const resultBody = z.object({
   location: location.optional(),
 });
 
+export async function status(req, res) {
+  res.json(await commands.agentStatus(req.device));
+}
+
 export async function fetchCommands(req, res) {
   res.json({ commands: await commands.claimPendingCommands(req.device, req.ip) });
 }
