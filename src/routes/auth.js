@@ -12,6 +12,8 @@ export function createAuthRouter() {
   router.post("/login", createLoginLimiter(), auth.logIn);
   router.post("/login/verify", mfaLimiter, mfa.verifyLogin);
   router.get("/me", requireUser, auth.me);
+  router.post("/password", mfaLimiter, requireUser, auth.changePassword);
+  router.post("/logout-all", requireUser, auth.logOutEverywhere);
 
   router.post("/2fa/setup", requireUser, mfa.setup);
   router.post("/2fa/enable", mfaLimiter, requireUser, mfa.enable);

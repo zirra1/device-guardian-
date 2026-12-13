@@ -60,7 +60,7 @@ Defined in [`prisma/schema.prisma`](prisma/schema.prisma). Tables and columns ar
 
 | Table      | Key fields |
 |------------|------------|
-| `users`    | id, email (unique, normalised), passwordHash, totpSecret (encrypted), totpEnabled, totpLastUsedStep, createdAt |
+| `users`    | id, email (unique, normalised), passwordHash, totpSecret (encrypted), totpEnabled, totpLastUsedStep, tokenVersion, createdAt |
 | `recovery_codes` | id, userId → users, codeHash (SHA-256), usedAt, createdAt |
 | `devices`  | id, userId → users, name, platform (`ANDROID`/`WINDOWS`/`MACOS`/`LINUX`), tokenHash (unique), lostMode, lastSeenAt, enrolledAt, revokedAt |
 | `commands` | id, deviceId → devices, type (`LOCATE`/`LOCK`/`ALARM`/`WIPE`/`LOST_MODE_ON`/`LOST_MODE_OFF`), payload (JSON), status (`PENDING`/`DELIVERED`/`SUCCEEDED`/`FAILED`/`EXPIRED`/`CANCELLED`), result (JSON), createdAt, deliveredAt, completedAt, expiresAt |
@@ -126,8 +126,10 @@ Deleting a user cascades to their devices, commands and events. Devices are norm
 - **Passwords**: minimum 12 characters, maximum 72 bytes (bcrypt silently
   ignores anything past 72 bytes, so longer input is rejected, not truncated).
 - **Access tokens** are HS256 JWTs with fixed issuer/audience and a `typ` claim,
-  valid 15 minutes. They're stateless, so logout is client-side for now;
-  refresh tokens/revocation are a later addition.
+  valid 15 minutes. Each carries the user's `tokenVersion`; changing the
+  password or "sign out everywhere" increments it, which instantly invalidates
+  every existing token (and any half-finished 2FA login). Useful if a laptop
+  that was logged in to the dashboard is stolen.
 
 ## Project structure
 
@@ -167,6 +169,8 @@ All bodies are JSON. Errors are always `{ "error": { "message", "details"? } }`.
 | POST   | `/login`          | none          | Check password → `mfaToken` if 2FA is on, otherwise an access token |
 | POST   | `/login/verify`   | mfaToken      | `code` (6 digits) or `recoveryCode` → access token |
 | GET    | `/me`             | user JWT      | Current user's profile |
+| POST   | `/password`       | user JWT      | `{ currentPassword, newPassword, code? }`; code required if 2FA is on. Ends all other sessions, returns a new token |
+| POST   | `/logout-all`     | user JWT      | Sign out everywhere: every existing token stops working |
 | POST   | `/2fa/setup`      | user JWT      | Generate TOTP secret + QR code |
 | POST   | `/2fa/enable`     | user JWT      | Confirm first code → 2FA on, returns 10 recovery codes **once** |
 | POST   | `/2fa/disable`    | user JWT      | Needs password **and** a code |

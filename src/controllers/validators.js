@@ -18,3 +18,10 @@ export const listQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   before: z.coerce.date().optional(),
 });
+
+// bcrypt only looks at the first 72 bytes of a password and silently ignores the
+// rest, so longer passwords are rejected instead of being quietly truncated.
+export const newPassword = z
+  .string()
+  .min(12, "Password must be at least 12 characters")
+  .refine((p) => Buffer.byteLength(p, "utf8") <= 72, "Password must be at most 72 bytes");

@@ -1,5 +1,5 @@
 import { verifyAccessToken } from "../utils/tokens.js";
-import { getUserById } from "../services/authService.js";
+import { getUserForToken } from "../services/authService.js";
 import { unauthorized } from "../utils/httpError.js";
 
 // Protects a route: the request must carry "Authorization: Bearer <accessToken>".
@@ -9,19 +9,20 @@ export async function requireUser(req, res, next) {
   const [scheme, token] = (req.get("authorization") ?? "").split(" ");
   if (scheme !== "Bearer" || !token) throw unauthorized("Missing bearer token");
 
-  let userId, mfa;
+  let claims;
   try {
-    ({ userId, mfa } = verifyAccessToken(token));
+    claims = verifyAccessToken(token);
   } catch {
     // Expired, tampered with, wrong type... the client doesn't need to know which.
     throw unauthorized("Invalid or expired token");
   }
 
-  // Check the account still exists, so a deleted user's token stops working.
-  const user = await getUserById(userId);
+  // The account must still exist and the token must be from its current
+  // session version (not from before a password change / sign-out-everywhere).
+  const user = await getUserForToken(claims);
   if (!user) throw unauthorized("Invalid or expired token");
 
   req.user = user;
-  req.auth = { mfa };
+  req.auth = { mfa: claims.mfa };
   next();
 }

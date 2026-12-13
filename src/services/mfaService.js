@@ -147,21 +147,25 @@ export async function enable2fa(userId, code, ip) {
 
 // Second half of login: mfaToken + code → access token.
 export async function completeLogin({ mfaToken, code, recoveryCode, ip }) {
-  let userId;
+  let claims;
   try {
-    userId = verifyMfaToken(mfaToken);
+    claims = verifyMfaToken(mfaToken);
   } catch {
     throw unauthorized("Login session expired. Please log in again.");
   }
 
-  const user = await loadUser(userId);
-  if (!user.totpEnabled) throw unauthorized("Login session expired. Please log in again.");
+  const user = await loadUser(claims.userId);
+  // Version check: a half-finished login from before a password change or
+  // "sign out everywhere" can't be completed.
+  if (!user.totpEnabled || user.tokenVersion !== claims.ver) {
+    throw unauthorized("Login session expired. Please log in again.");
+  }
 
   const method = await verifySecondFactor(user, { code, recoveryCode }, ip);
   await logEvent({ userId: user.id, type: "LOGIN_SUCCEEDED", data: { method }, ip });
 
   const recoveryCodesRemaining = await prisma.recoveryCode.count({ where: { userId: user.id, usedAt: null } });
-  return { accessToken: signAccessToken(user.id, { mfa: true }), tokenType: "Bearer", recoveryCodesRemaining };
+  return { accessToken: signAccessToken(user, { mfa: true }), tokenType: "Bearer", recoveryCodesRemaining };
 }
 
 // Turning 2FA off needs the password AND a current code, so a stolen access

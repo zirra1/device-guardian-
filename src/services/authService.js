@@ -1,9 +1,10 @@
 import { prisma } from "../config/database.js";
 import { hashPassword, verifyPassword, DUMMY_HASH } from "../utils/password.js";
 import { signAccessToken, signMfaToken } from "../utils/tokens.js";
-import { conflict, forbidden, unauthorized } from "../utils/httpError.js";
+import { badRequest, conflict, forbidden, unauthorized } from "../utils/httpError.js";
 import { env } from "../config/env.js";
 import { logEvent } from "./eventService.js";
+import { confirmSecondFactor } from "./mfaService.js";
 
 // Only these fields ever leave the service. passwordHash and totpSecret never do.
 const publicUser = (u) => ({ id: u.id, email: u.email, totpEnabled: u.totpEnabled, createdAt: u.createdAt });
@@ -56,14 +57,45 @@ export async function logIn({ email, password, ip }) {
   // With 2FA on, a correct password only earns a short-lived mfaToken.
   // The access token comes from POST /login/verify once the code checks out.
   if (user.totpEnabled) {
-    return { mfaRequired: true, mfaToken: signMfaToken(user.id) };
+    return { mfaRequired: true, mfaToken: signMfaToken(user) };
   }
 
   await logEvent({ userId: user.id, type: "LOGIN_SUCCEEDED", ip });
-  return { accessToken: signAccessToken(user.id, { mfa: false }), tokenType: "Bearer", user: publicUser(user) };
+  return { accessToken: signAccessToken(user, { mfa: false }), tokenType: "Bearer", user: publicUser(user) };
 }
 
-export async function getUserById(id) {
-  const user = await prisma.user.findUnique({ where: { id } });
-  return user && publicUser(user);
+// Used by requireUser: the user behind a token, or null if the account is
+// gone or the token's version is out of date (signed out everywhere, or the
+// password changed since it was issued).
+export async function getUserForToken({ userId, ver }) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user || user.tokenVersion !== ver) return null;
+  return publicUser(user);
+}
+
+// Change the password. Needs the current password, plus a 2FA code if 2FA is
+// on. Ends every other session; returns a fresh token for the caller.
+export async function changePassword(userId, { currentPassword, newPassword, code, recoveryCode }, { mfa }, ip) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!(await verifyPassword(currentPassword, user.passwordHash))) throw unauthorized("Current password is incorrect");
+  if (currentPassword === newPassword) throw badRequest("New password must be different from the current one");
+
+  if (user.totpEnabled) {
+    if (!code && !recoveryCode) throw badRequest("A two-factor code is required (code or recoveryCode)");
+    await confirmSecondFactor(user.id, { code, recoveryCode }, ip);
+  }
+
+  const updated = await prisma.user.update({
+    where: { id: user.id },
+    data: { passwordHash: await hashPassword(newPassword), tokenVersion: { increment: 1 } },
+  });
+  await logEvent({ userId: user.id, type: "PASSWORD_CHANGED", ip });
+  // Same level of proof as the session that made the change.
+  return { accessToken: signAccessToken(updated, { mfa }), tokenType: "Bearer" };
+}
+
+// "Sign out everywhere": every existing token stops working, this one included.
+export async function revokeAllSessions(userId, ip) {
+  await prisma.user.update({ where: { id: userId }, data: { tokenVersion: { increment: 1 } } });
+  await logEvent({ userId, type: "SESSIONS_REVOKED", ip });
 }
