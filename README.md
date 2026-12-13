@@ -152,10 +152,10 @@ device-guardian/
 │   ├── app.js               # Builds the Express app (separate so tests can import it)
 │   ├── config/              # env.js (validated env vars), database.js (shared Prisma client)
 │   ├── middleware/          # requireUser, require2fa, requireDevice, rate limits, error + 404 handlers
-│   ├── routes/              # URL → controller mapping (auth, devices, agent)
+│   ├── routes/              # URL → controller mapping (auth, devices, agent, alerts)
 │   ├── controllers/         # Parse request, call service, shape response
 │   ├── services/            # Business logic + database access (no Express here)
-│   ├── utils/               # Crypto helpers, token helpers
+│   ├── utils/               # Crypto and token helpers, SSRF-safe HTTP client (safeHttp.js)
 │   └── generated/prisma/    # Generated Prisma client (git-ignored; `npm run db:generate`)
 ├── android/                 # Phase 3: Android agent (Kotlin, built with Gradle)
 │   ├── app/src/main/        # The app: manifest, Kotlin code, layouts
@@ -241,15 +241,25 @@ finished. For `WIPE`, the agent should report `SUCCEEDED` just before wiping.
 **Agent** (`/api/agent`, used by the device itself, `Authorization: Bearer dg_...`)
 | Method | Path                            | Purpose |
 |--------|---------------------------------|---------|
-| GET    | `/me`                           | `{ device: { id, name, platform, lostMode }, lostModeSettings }`: checks the token at enrollment and restores lost mode after a reinstall |
+| GET    | `/me`                           | `{ device: { id, name, platform, lostMode }, lostModeSettings, push }`: checks the token at enrollment and restores lost mode after a reinstall. `push` holds the Android Firebase settings, or `null` |
+| GET    | `/wait` (`?timeout=1–50`)       | Long poll: answers `{ wake: true }` as soon as a command is queued, or `{ wake: false }` after `timeout` seconds |
+| POST   | `/push-token`                   | `{ token }` (Android only): the phone's Firebase token, stored encrypted; `null` turns push off |
 | GET    | `/commands`                     | Fetch pending (and timed-out) commands; marks them `DELIVERED`, oldest first |
 | POST   | `/commands/:commandId/result`   | `{ status: SUCCEEDED/FAILED, result?, location? }` |
-| POST   | `/location`                     | `{ latitude, longitude, accuracyMeters?, capturedAt? }`; **lost mode only** |
+| POST   | `/location`                     | `{ latitude, longitude, accuracyMeters?, capturedAt?, batteryPercent? }`; **lost mode only** |
 
 While a device is in lost mode, its check-ins are also logged as
 `LOST_MODE_CHECK_IN` events with the IP address it used (when the address
 changes, otherwise at most every 15 minutes): a trail of where it has been
 online, even without GPS.
+
+**Alerts** (`/api/alerts`, dashboard; user JWT from a 2FA login)
+| Method | Path    | Purpose |
+|--------|---------|---------|
+| GET    | `/`     | `{ channel, destination }`: `NTFY`/`WEBHOOK` and a masked address, or nulls |
+| PUT    | `/`     | `{ channel: "NTFY" or "WEBHOOK", url }`: HTTPS, public address, port 443 |
+| DELETE | `/`     | Turn alerts off |
+| POST   | `/test` | Send a test alert (5 per 15 minutes); `502` with the reason if it fails |
 
 ## Getting started
 
@@ -327,8 +337,9 @@ so the dashboard shows why.
   plus a quicker loop at the lost-mode interval while lost mode is on, and
   "Check now" in the app. It uses Android's WorkManager, which survives
   reboots and app updates and only runs when there is a network. A command
-  can therefore take up to about 15 minutes to arrive; instant delivery (push
-  notifications) is planned for Phase 5.
+  can therefore take up to about 15 minutes to arrive, unless you turn on
+  **instant commands** with Firebase push (see "Instant commands on Android"
+  below): then it arrives within seconds.
 - **Android may delay background work** on an idle phone (Doze). Setting the
   app's battery use to "Unrestricted" helps. A stolen phone that is moving
   isn't idle, so lost-mode reports keep coming.
@@ -465,8 +476,10 @@ each check-in, shown in the device's activity log.
 **How it works**
 
 - Checks in **every minute** (more often in lost mode if its interval is
-  shorter), with a full check every 15 minutes. After errors it waits longer
-  each time (1, 2, 4, 8 … up to 15 minutes).
+  shorter), with a full check every 15 minutes. In between it **long-polls**
+  the server, so a command you send arrives within a second or two (see
+  "Instant commands on laptops" below). After errors it waits longer each
+  time (1, 2, 4, 8 … up to 15 minutes).
 - It uses the same check-in design as the Android agent: reports are saved
   before sending, the alarm doesn't ring twice for a re-sent command, and the
   server decides lost mode.
@@ -504,6 +517,121 @@ The macOS and Windows commands haven't been run on those systems yet (the
 development machine is Linux). Try `node laptop-agent/bin/dg-agent.js check`
 with a Lock and an Alarm queued to check them on your own laptop.
 
+## Faster commands, alerts and lost-mode schedule (Phase 5)
+
+### Instant commands on laptops (long polling)
+
+Between check-ins, the laptop agent calls `GET /api/agent/wait`. The server
+keeps that request open for up to 50 seconds and answers the moment you queue
+a command, so a laptop gets a command within a second or two instead of up to
+a minute later. This is called **long polling**: it gives most of the speed of
+a permanent connection (like a WebSocket) using plain HTTP requests, which
+work through every proxy and firewall, and the agent code barely changes.
+
+50 seconds stays under the 60-second idle limit of most reverse proxies (Nginx,
+Caddy, cloud load balancers). The list of waiting devices is kept in the server
+process's memory: fine for one server; with several, pass wake-ups between them
+with PostgreSQL `LISTEN/NOTIFY` or Redis. Against an older server without
+`/wait`, the agent falls back to checking in every minute.
+
+### Instant commands on Android (optional push)
+
+Android doesn't let an app keep a connection open in the background, so phones
+check in every 15 minutes. To make them faster, the server can send a **push
+message** through Firebase Cloud Messaging (FCM), Google's push service, which
+Android keeps connected for every app. The push contains only "check in now";
+the phone then fetches the command from *your* server as usual. Google never
+sees your commands, and a forged push can only make the phone ask your server.
+
+It's optional: without it, everything works, just slower. To turn it on:
+
+1. Create a project in the [Firebase console](https://console.firebase.google.com)
+   (Analytics isn't needed).
+2. Add an **Android app** to it with package name `com.deviceguardian.agent`.
+   Skip the `google-services.json` download: the app gets its settings from
+   your server instead, so one APK works with any server.
+3. In **Project settings → General → Your apps**, note the **App ID**
+   (`1:…:android:…`) and the **Web API key**; in **Project settings → Cloud
+   Messaging**, the **Sender ID**.
+4. In **Project settings → Service accounts**, click **Generate new private
+   key**. Save the JSON file as `secrets/fcm-service-account.json` (the
+   `secrets/` folder is git-ignored). **This key is a secret**: it lets anyone
+   send pushes as your project.
+5. In `.env`:
+   ```
+   FCM_SERVICE_ACCOUNT_FILE=./secrets/fcm-service-account.json
+   FIREBASE_APP_ID=1:1234567890:android:abc123def456
+   FIREBASE_API_KEY=AIza...
+   FIREBASE_SENDER_ID=1234567890
+   ```
+   With Docker, the `secrets/` folder is mounted read-only into the container:
+   use `FCM_SERVICE_ACCOUNT_FILE=/run/secrets/dg/fcm-service-account.json`.
+6. Restart the server; it prints `Android push (FCM) is on`. Each phone picks
+   up the settings at its next full check (within 15 minutes, or tap **Check
+   now**), and its screen then says "Instant commands are on".
+
+How the server talks to Google without a Google SDK (`src/services/pushService.js`):
+it signs a short token (a JWT) with the service account's private key, swaps it
+at `oauth2.googleapis.com` for an access token valid for an hour, and posts the
+message to the FCM v1 API. Messages are high priority (they wake the phone from
+Doze), collapse into one if several are waiting, and expire after 15 minutes,
+when the regular check-in has happened anyway. Tokens of uninstalled apps are
+forgotten automatically, and revoking a device deletes its token.
+
+### Alerts to you (ntfy or a webhook)
+
+On the dashboard's **Account** page, choose where alerts go:
+
+- **ntfy**: free push notifications. Install the ntfy app
+  ([ntfy.sh](https://ntfy.sh)), click **Make a random topic** in the dashboard,
+  save, and subscribe to the same topic in the app. A topic works like a
+  password: anyone who knows its name can read it, so the dashboard insists on
+  a long one. You can also run your own ntfy server.
+- **Webhook**: any HTTPS address that takes JSON. The body has `event`,
+  `title`, `message`, `priority`, `device` and `at`, plus `text` and `content`
+  so Slack and Discord webhooks show it as-is.
+
+You get an alert when:
+
+| Event | Priority | Repeats at most |
+|-------|----------|-----------------|
+| A device in lost mode comes online from a new IP address | urgent | once per new address |
+| A device in lost mode sends its location | high | every 30 min per device |
+| A command fails (e.g. wipe) | high | each time |
+| A device is added or removed | normal | each time |
+| A wrong password for your account | normal | every 15 min |
+| A wrong 2FA code (someone knows your password) | urgent | every 15 min |
+| Someone tries to sign up with your email | normal | every hour |
+| Password changed, 2FA turned off, recovery code used | high/urgent | each time |
+
+Alerts never contain coordinates, codes or tokens: they say what happened and
+send you to the dashboard. If alerts are moved or turned off, the **old**
+destination gets a final message, so someone who got into your account can't
+silence them unnoticed.
+
+The address is stored encrypted (AES-256-GCM, like 2FA secrets). And because
+this server sends requests to an address a user typed in, it guards against
+**SSRF** (server-side request forgery: tricking a server into calling its own
+private network, such as `localhost` or a cloud metadata service): HTTPS on
+port 443 only, every resolved IP address must be public (checked at connect
+time, so DNS can't switch it afterwards; IPv4-in-IPv6 spellings included), no
+redirects, an 8-second timeout, and the test button is rate limited
+(`src/utils/safeHttp.js`).
+
+### Smarter lost-mode schedule
+
+The interval you choose for lost mode is a starting point. Both agents adapt it
+(`laptop-agent/src/cadence.js`, `android/.../Cadence.kt`):
+
+- **moving** (more than 200 m, or more than the fix's accuracy, since the last
+  report): twice as often, never more than once a minute;
+- **staying put**: the interval, then 2×, then 4×;
+- **battery at or below 20%**: half as often; **at or below 10%**: a quarter;
+- never more than 4× the interval.
+
+Each report includes the battery level, shown in the dashboard's location card,
+so you can tell how long a device is likely to keep reporting.
+
 ## Deployment (Docker)
 
 `docker-compose.yml` runs three containers:
@@ -539,7 +667,7 @@ image is ~460 MB instead of ~840 MB.
 - **Phase 2:** web dashboard *(done)*
 - **Phase 3:** Android agent *(done)*
 - **Phase 4:** laptop agent (Windows/macOS/Linux) *(done)*
-- **Phase 5:** push delivery, lost-mode tracking cadence, notifications
+- **Phase 5:** instant commands (long polling, optional FCM push), alerts, adaptive lost-mode schedule *(done)*
 
 ## Known notes
 
@@ -547,8 +675,12 @@ image is ~460 MB instead of ~840 MB.
   tokens (a longer-lived token that quietly gets a new access token) would fix
   this; they were left out to keep the first version simple.
 
-- Rate-limit counters are in memory, which is fine for one server process. With
-  several instances, move them to a shared store such as Redis.
+- Rate-limit counters, alert throttling and the list of long-polling devices are
+  in memory, which is fine for one server process. With several instances, move
+  them to a shared store such as Redis.
+
+- FCM push was tested against a stand-in for Google's API, not real Firebase:
+  that needs your own Firebase project (see "Instant commands on Android").
 
 - The Prisma 7 client is generated as TypeScript. Node 22 runs it directly via
   built-in type stripping, so no build step is needed.
