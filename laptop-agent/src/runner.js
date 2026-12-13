@@ -1,4 +1,5 @@
 import { ApiError } from "./api.js";
+import { nextLocationDelay } from "./cadence.js";
 import { fix } from "./report.js";
 import { lostModeText, lostSettings } from "./state.js";
 
@@ -50,15 +51,24 @@ export async function checkIn({ api, state, executor, platform, fullCheck = fals
     } catch (err) {
       log(`lost mode: no location (${err.message})`); // the server still records the IP of each check-in
     }
+    const batteryPercent = await platform.batteryPercent().catch(() => null);
+    const schedule = nextLocationDelay({
+      intervalSeconds: state.lostSettings.intervalSeconds,
+      previous: state.lastFix,
+      current: location,
+      batteryPercent,
+      stillCount: state.stillCount,
+    });
     if (location) {
       try {
-        await api.postLocation(location);
-        log("lost mode: location sent");
+        await api.postLocation({ ...location, ...(Number.isInteger(batteryPercent) && { batteryPercent }) });
+        log(`lost mode: location sent; next in ${Math.round(schedule.delaySeconds / 60)} min`);
       } catch (err) {
         if (!(err instanceof ApiError) || err.status !== 409) throw err;
         state.clearLostMode(); // 409: the server says lost mode is off
       }
     }
+    if (state.lostMode) state.setLocationSchedule({ ...schedule, fix: location });
   }
 
   state.recordContact();

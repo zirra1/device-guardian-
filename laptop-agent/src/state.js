@@ -87,22 +87,48 @@ export class State {
     this.data.lostMode = true;
     this.data.lostSettings = settings;
     this.data.lastLocationAt = 0; // report straight away
+    this.resetLocationSchedule();
     this.save();
   }
 
   clearLostMode() {
     this.data.lostMode = false;
     delete this.data.lostSettings;
+    this.resetLocationSchedule();
     this.save();
   }
 
-  // Due once most of the interval has passed since the last report.
+  resetLocationSchedule() {
+    delete this.data.locationDelaySeconds;
+    delete this.data.stillCount;
+    delete this.data.lastFix;
+  }
+
+  // Due when the adaptive delay (see cadence.js) has passed. A tenth early
+  // counts, since the agent wakes on a one-minute rhythm.
   locationDue(now = Date.now()) {
-    return now - (this.data.lastLocationAt ?? 0) >= this.lostSettings.intervalSeconds * 800;
+    const delay = this.data.locationDelaySeconds ?? this.lostSettings.intervalSeconds;
+    return now - (this.data.lastLocationAt ?? 0) >= delay * 900;
   }
 
   recordLocationAttempt(now = Date.now()) {
     this.data.lastLocationAt = now;
+    this.save();
+  }
+
+  // The last fix sent and how many reports in a row found the device still.
+  get lastFix() {
+    return this.data.lastFix ?? null;
+  }
+
+  get stillCount() {
+    return this.data.stillCount ?? 0;
+  }
+
+  setLocationSchedule({ delaySeconds, stillCount, fix }) {
+    this.data.locationDelaySeconds = delaySeconds;
+    this.data.stillCount = stillCount;
+    if (fix) this.data.lastFix = { latitude: fix.latitude, longitude: fix.longitude };
     this.save();
   }
 

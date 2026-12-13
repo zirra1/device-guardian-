@@ -78,7 +78,10 @@ export default function DeviceDetail() {
                 {lastLocation.data.latitude.toFixed(5)}, {lastLocation.data.longitude.toFixed(5)}
                 {lastLocation.data.accuracyMeters !== undefined && <span className="muted"> ±{Math.round(lastLocation.data.accuracyMeters)} m</span>}
               </p>
-              <p className="muted">Reported {timeAgo(lastLocation.createdAt)}</p>
+              <p className="muted">
+                Reported {timeAgo(lastLocation.createdAt)}
+                {lastLocation.data.batteryPercent !== undefined && <> · battery {lastLocation.data.batteryPercent}%</>}
+              </p>
               <a href={mapLink(lastLocation.data)} target="_blank" rel="noopener noreferrer">
                 Open in OpenStreetMap ↗
               </a>
@@ -228,6 +231,12 @@ function MessageDialog({ title, button, intro, withInterval, onClose, onSend }) 
               ["3600", "1 hour"],
             ]}
           />
+        )}
+        {withInterval && (
+          <p className="muted small">
+            The device adapts this: twice as often while it's moving, up to 4 times less often while it stays put or its
+            battery is low, so it keeps reporting for longer.
+          </p>
         )}
         <button type="submit">{button}</button>
       </form>

@@ -190,6 +190,10 @@ describe("agent", () => {
     expect((await o.api.get(`/api/devices/${device.id}`)).body.device.lostMode).toBe(true);
     expect((await agent.post("/api/agent/location", point)).status).toBe(204);
     expect((await agent.post("/api/agent/location", { latitude: 200, longitude: 0 })).status).toBe(400);
+    expect((await agent.post("/api/agent/location", { ...point, batteryPercent: 150 })).status).toBe(400);
+    expect((await agent.post("/api/agent/location", { ...point, batteryPercent: 42 })).status).toBe(204);
+    const reports = await prisma.event.findMany({ where: { deviceId: device.id, type: "LOCATION_REPORTED" } });
+    expect(reports.map((e) => e.data.batteryPercent ?? null).sort()).toEqual([42, null]);
   });
 
   it("records a lost-mode IP trail, at most every 15 minutes per address", async () => {

@@ -40,8 +40,18 @@ test("lost mode: settings, limits and when a location is due", () => {
   state.setLostMode(lostSettings({ locationIntervalSeconds: 100 }));
   assert.ok(state.locationDue());
   state.recordLocationAttempt(1_000_000);
-  assert.ok(!state.locationDue(1_000_000 + 79_000));
-  assert.ok(state.locationDue(1_000_000 + 80_000));
+  assert.ok(!state.locationDue(1_000_000 + 89_000));
+  assert.ok(state.locationDue(1_000_000 + 90_000)); // a tenth early counts
+
+  // The adaptive schedule (cadence.js) replaces the interval...
+  state.setLocationSchedule({ delaySeconds: 400, stillCount: 3, fix: { latitude: 1, longitude: 2, accuracyMeters: 5 } });
+  assert.ok(!state.locationDue(1_000_000 + 300_000));
+  assert.ok(state.locationDue(1_000_000 + 360_000));
+  assert.deepEqual(state.lastFix, { latitude: 1, longitude: 2 });
+  // ...until lost mode ends.
+  state.clearLostMode();
+  assert.equal(state.stillCount, 0);
+  assert.equal(state.lastFix, null);
 });
 
 test("journal keeps the newest entries and replaces repeats", () => {

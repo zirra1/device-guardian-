@@ -134,3 +134,4 @@ th { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-s
 .button-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
 .alert-status p { margin: 0 0 0.5rem; }
 .alert-status code { word-break: break-all; }
+.small { font-size: 0.85rem; margin: 0; }

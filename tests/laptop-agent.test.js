@@ -76,6 +76,9 @@ describe("laptop agent against the real server", () => {
     expect(device.lostMode).toBe(true);
     const events = await prisma.event.findMany({ where: { deviceId: laptop.device.id } });
     expect(events.filter((e) => e.type === "LOCATION_REPORTED")).toHaveLength(2); // LOCATE + the first lost-mode report
+    // Both carry the battery level: Locate in its result, lost mode with the report.
+    expect(events.filter((e) => e.type === "LOCATION_REPORTED").map((e) => e.data.batteryPercent)).toEqual([81, 81]);
+    expect(laptop.state.lastFix).toEqual({ latitude: 51.5007, longitude: -0.1246 });
     expect(laptop.state.lostMode).toBe(true);
 
     // Nothing is handed out twice.

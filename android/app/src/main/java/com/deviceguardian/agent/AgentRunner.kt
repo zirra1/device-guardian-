@@ -73,20 +73,26 @@ object AgentRunner {
 
     private suspend fun sendLocation(context: Context, state: AgentState, api: AgentApi) {
         Notifications.showLost(context, state.lostSettings) // put it back if it was swiped away
+        state.recordLocationAttempt()
         val fix = try {
             LocationFinder(context).currentFix()
         } catch (e: LocationFinder.Unavailable) {
             state.recordError(e.message)
-            return
+            null
         }
-        try {
-            api.postLocation(fix)
-            state.recordLocationSent()
-        } catch (e: ApiException) {
-            if (e.status != 409) throw e
-            // 409: the server says lost mode is off; follow it.
-            state.clearLostMode()
-            Notifications.cancelLost(context)
+        val battery = batteryPercent(context)
+        val next = Cadence.next(state.lostSettings.intervalSeconds, state.lastFix, fix, battery, state.stillCount)
+        if (fix != null) {
+            try {
+                api.postLocation(fix, battery)
+            } catch (e: ApiException) {
+                if (e.status != 409) throw e
+                // 409: the server says lost mode is off; follow it.
+                state.clearLostMode()
+                Notifications.cancelLost(context)
+                return
+            }
         }
+        state.setLocationSchedule(next, fix)
     }
 }

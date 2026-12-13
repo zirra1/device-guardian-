@@ -48,7 +48,7 @@ object Scheduler {
         val work = WorkManager.getInstance(context)
         if (state.lostMode) {
             val next = OneTimeWorkRequestBuilder<AgentWorker>()
-                .setInitialDelay(state.lostSettings.intervalSeconds.toLong(), TimeUnit.SECONDS)
+                .setInitialDelay(state.locationDelaySeconds.toLong(), TimeUnit.SECONDS) // adaptive, see Cadence
                 .setInputData(workDataOf(AgentWorker.KEY_LOST_TICK to true))
                 .setConstraints(online)
                 .setBackoffCriteria(BackoffPolicy.LINEAR, 60, TimeUnit.SECONDS)

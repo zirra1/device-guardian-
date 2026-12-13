@@ -3,7 +3,6 @@ package com.deviceguardian.agent
 import android.app.admin.DeviceAdminInfo
 import android.app.admin.DevicePolicyManager
 import android.content.Context
-import android.os.BatteryManager
 import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -37,7 +36,7 @@ class CommandExecutor(private val context: Context, private val state: AgentStat
 
     private suspend fun locate(): Outcome {
         val fix = LocationFinder(context).currentFix()
-        return Outcome(Report.ok(JSONObject().put("batteryPercent", batteryPercent()), fix))
+        return Outcome(Report.ok(JSONObject().apply { batteryPercent(context)?.let { put("batteryPercent", it) } }, fix))
     }
 
     /** Reported straight away; the sound then plays for the requested time. */
@@ -112,9 +111,6 @@ class CommandExecutor(private val context: Context, private val state: AgentStat
     private fun noAdmin() = Outcome(
         Report.failed("device_admin_not_active", "Device admin isn't turned on for Device Guardian on the phone"),
     )
-
-    private fun batteryPercent(): Int =
-        context.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
 
     companion object {
         const val MAX_ALARM_SECONDS = 540

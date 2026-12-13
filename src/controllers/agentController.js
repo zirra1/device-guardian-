@@ -14,6 +14,7 @@ const location = z
     longitude: z.number().min(-180).max(180),
     accuracyMeters: z.number().min(0).max(100_000).optional(),
     capturedAt: z.iso.datetime().optional(), // when the device took the fix
+    batteryPercent: z.number().int().min(0).max(100).optional(), // lets you judge how long it will keep reporting
   })
   .strict();
 

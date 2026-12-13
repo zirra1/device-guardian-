@@ -33,13 +33,13 @@ class LiveServerTest {
         val duplicate = assertThrows(ApiException::class.java) { api.postResult(commands[0].id, Report.ok()) }
         assertEquals(409, duplicate.status)
 
-        val outsideLostMode = assertThrows(ApiException::class.java) { api.postLocation(fix) }
+        val outsideLostMode = assertThrows(ApiException::class.java) { api.postLocation(fix, null) }
         assertEquals(409, outsideLostMode.status)
 
         val settings = LostSettings.from(commands[1].payload)
         assertEquals(120, settings.intervalSeconds)
         api.postResult(commands[1].id, Report.ok())
-        api.postLocation(fix.copy(latitude = 48.86))
+        api.postLocation(fix.copy(latitude = 48.86), 64)
 
         val after = api.status()
         assertTrue(after.lostMode)

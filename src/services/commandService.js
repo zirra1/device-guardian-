@@ -201,7 +201,12 @@ export async function reportResult(device, commandId, { status, result, location
 
   const base = { userId: device.userId, deviceId: device.id, commandId: command.id, ip };
   await logEvent({ ...base, type: "COMMAND_COMPLETED", data: { type: command.type, status } });
-  if (location) await logEvent({ ...base, type: "LOCATION_REPORTED", data: location });
+  if (location) {
+    // A Locate result carries the battery level next to the location; keep
+    // it with the location so the dashboard shows both.
+    const battery = Number.isInteger(result?.batteryPercent) && result.batteryPercent >= 0 && result.batteryPercent <= 100;
+    await logEvent({ ...base, type: "LOCATION_REPORTED", data: { ...location, ...(battery && { batteryPercent: result.batteryPercent }) } });
+  }
 
   return publicCommand(updated);
 }

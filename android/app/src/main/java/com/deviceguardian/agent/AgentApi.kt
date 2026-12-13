@@ -53,8 +53,8 @@ class AgentApi(private val baseUrl: String, private val token: String) {
     }
 
     /** Periodic location in lost mode. The server answers 409 if lost mode is off. */
-    fun postLocation(fix: Fix) {
-        request("POST", "/api/agent/location", fix.toJson())
+    fun postLocation(fix: Fix, batteryPercent: Int?) {
+        request("POST", "/api/agent/location", fix.toJson().apply { batteryPercent?.let { put("batteryPercent", it) } })
     }
 
     private fun request(method: String, path: String, body: JSONObject? = null): JSONObject? {

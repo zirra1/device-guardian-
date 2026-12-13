@@ -1,6 +1,7 @@
 package com.deviceguardian.agent
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 import org.json.JSONObject
 
@@ -85,6 +86,7 @@ class AgentState(context: Context) {
         putString("lostPhone", settings.contactPhone)
         putInt("lostInterval", settings.intervalSeconds)
         putLong("lastLocationAt", 0) // report a location straight away
+        resetLocationSchedule()
     }
 
     fun clearLostMode() = prefs.edit(commit = true) {
@@ -92,13 +94,44 @@ class AgentState(context: Context) {
         remove("lostMessage")
         remove("lostPhone")
         remove("lostInterval")
+        resetLocationSchedule()
     }
 
-    /** A location is due if most of the interval has passed since the last one. */
-    fun locationDue(now: Long = System.currentTimeMillis()): Boolean =
-        now - prefs.getLong("lastLocationAt", 0) >= lostSettings.intervalSeconds * 800L
+    /** Seconds until the next lost-mode report: the adaptive delay from Cadence. */
+    val locationDelaySeconds: Int get() = prefs.getInt("locationDelay", lostSettings.intervalSeconds)
+    val stillCount: Int get() = prefs.getInt("stillCount", 0)
+    val lastFix: Cadence.Point?
+        get() = if (prefs.contains("lastFixLat")) {
+            Cadence.Point(
+                Double.fromBits(prefs.getLong("lastFixLat", 0)),
+                Double.fromBits(prefs.getLong("lastFixLon", 0)),
+            )
+        } else {
+            null
+        }
 
-    fun recordLocationSent() = prefs.edit { putLong("lastLocationAt", System.currentTimeMillis()) }
+    /** A location is due once the delay has (nearly) passed since the last attempt. */
+    fun locationDue(now: Long = System.currentTimeMillis()): Boolean =
+        now - prefs.getLong("lastLocationAt", 0) >= locationDelaySeconds * 900L
+
+    fun recordLocationAttempt() = prefs.edit { putLong("lastLocationAt", System.currentTimeMillis()) }
+
+    fun setLocationSchedule(next: Cadence.Next, fix: Fix?) = prefs.edit {
+        putInt("locationDelay", next.delaySeconds)
+        putInt("stillCount", next.stillCount)
+        if (fix != null) {
+            // SharedPreferences has no Double: store the exact bits in a Long.
+            putLong("lastFixLat", fix.latitude.toRawBits())
+            putLong("lastFixLon", fix.longitude.toRawBits())
+        }
+    }
+
+    private fun SharedPreferences.Editor.resetLocationSchedule() {
+        remove("locationDelay")
+        remove("stillCount")
+        remove("lastFixLat")
+        remove("lastFixLon")
+    }
 
     // --- Push (see Push) ---
 
