@@ -20,6 +20,11 @@ const envSchema = z.object({
     .regex(/^[0-9a-fA-F]{64}$/, "must be 64 hex characters (32 bytes)"),
 
   BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
+
+  // Number of reverse proxies (load balancer, Nginx, Render, etc.) in front of
+  // the app. Needed so req.ip is the real client IP, which rate limiting uses.
+  // 0 = the app is reached directly.
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 });
 
 const parsed = envSchema.safeParse(process.env);

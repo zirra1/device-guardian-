@@ -81,7 +81,17 @@ Deleting a user cascades to their devices, commands and events. Devices are norm
 - **`WIPE` requires re-confirmation** (a fresh TOTP code in the request) because
   it's irreversible.
 - **Commands expire** so a stale command doesn't fire weeks later.
-- Login and 2FA endpoints are **rate-limited**.
+- Login and 2FA endpoints are **rate-limited** (login: 10 failed attempts per IP
+  per 15 min; sign-up: 5 per IP per hour). Behind a reverse proxy, set
+  `TRUST_PROXY` so limits apply to the real client IP.
+- **Login doesn't reveal which emails exist**: unknown email and wrong password
+  return the same `401`, and take the same time (a dummy bcrypt compare runs
+  for unknown emails).
+- **Passwords**: minimum 12 characters, maximum 72 bytes (bcrypt silently
+  ignores anything past 72 bytes, so longer input is rejected, not truncated).
+- **Access tokens** are HS256 JWTs with fixed issuer/audience and a `typ` claim,
+  valid 15 minutes. They're stateless, so logout is client-side for now;
+  refresh tokens/revocation are a later addition.
 
 ## Project structure
 
@@ -118,6 +128,7 @@ queue without rewriting them.
 | POST   | `/signup`         | none          | Create account |
 | POST   | `/login`          | none          | Check password → `mfaToken` (or access token if 2FA not yet set up) |
 | POST   | `/login/verify`   | mfaToken      | Check TOTP code → access token |
+| GET    | `/me`             | user JWT      | Current user's profile |
 | POST   | `/2fa/setup`      | user JWT      | Generate TOTP secret + QR code |
 | POST   | `/2fa/enable`     | user JWT      | Confirm first code to turn 2FA on |
 

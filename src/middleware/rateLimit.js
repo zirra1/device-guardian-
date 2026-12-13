@@ -1,0 +1,29 @@
+import { rateLimit } from "express-rate-limit";
+
+const tooMany = (req, res, next, options) =>
+  res.status(options.statusCode).json({ error: { message: "Too many attempts, try again later" } });
+
+// Factories, not shared instances: each app gets its own counters, which keeps
+// tests independent. In production with several server instances, swap the
+// default in-memory store for a shared one (e.g. Redis).
+
+// Login: 10 *failed* attempts per IP per 15 minutes. Successful logins don't count.
+export const createLoginLimiter = () =>
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    skipSuccessfulRequests: true,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: tooMany,
+  });
+
+// Sign-up: 5 accounts per IP per hour, to slow down mass account creation.
+export const createSignUpLimiter = () =>
+  rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: tooMany,
+  });

@@ -1,0 +1,33 @@
+import jwt from "jsonwebtoken";
+import { env } from "../config/env.js";
+
+// Fixed algorithm, issuer and audience. Verifying with an explicit algorithm
+// list blocks "alg: none" and algorithm-confusion attacks.
+const ALGORITHM = "HS256";
+const ISSUER = "device-guardian";
+const AUDIENCE = "device-guardian-api";
+
+// Access token for a signed-in user. `typ` stops a different kind of token
+// (e.g. the upcoming 2FA step token) from being accepted as an access token.
+export function signAccessToken(userId) {
+  return jwt.sign({ typ: "access" }, env.JWT_SECRET, {
+    algorithm: ALGORITHM,
+    subject: userId,
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    expiresIn: env.JWT_EXPIRES_IN,
+  });
+}
+
+// Returns the user id, or throws if the token is invalid, expired or the wrong type.
+export function verifyAccessToken(token) {
+  const payload = jwt.verify(token, env.JWT_SECRET, {
+    algorithms: [ALGORITHM],
+    issuer: ISSUER,
+    audience: AUDIENCE,
+  });
+  if (payload.typ !== "access" || typeof payload.sub !== "string") {
+    throw new Error("Not an access token");
+  }
+  return payload.sub;
+}
