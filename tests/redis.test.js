@@ -2,18 +2,19 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { connectRedis, disconnectRedis, redis } from "../src/config/redis.js";
+import { throttled } from "../src/services/alertService.js";
 import { useTestEnv } from "./helpers.js";
 
 // Runs only with a Redis to test against, e.g.:
 //   TEST_REDIS_URL=redis://127.0.0.1:6379/15 npm test
-// Use a spare database number: these tests delete the dg:rl:* keys in it.
+// Use a spare database number: these tests delete the dg:* keys in it.
 const url = process.env.TEST_REDIS_URL;
 const { run } = useTestEnv();
 
 describe.skipIf(!url)("rate limits in Redis", () => {
   beforeAll(async () => {
     await connectRedis(url);
-    for await (const keys of redis().scanIterator({ MATCH: "dg:rl:*" })) if (keys.length) await redis().del(keys);
+    for await (const keys of redis().scanIterator({ MATCH: "dg:*" })) if (keys.length) await redis().del(keys);
   });
   afterAll(disconnectRedis);
 
@@ -59,5 +60,44 @@ describe.skipIf(!url)("rate limits in Redis", () => {
     }
     await disconnectRedis();
     await connectRedis(url); // for afterAll
+  });
+});
+
+describe.skipIf(!url)("alert throttling in Redis", () => {
+  beforeAll(() => connectRedis(url));
+  afterAll(disconnectRedis);
+  const key = () => `user-${run}:LOGIN_FAILED:${Math.random()}`;
+
+  it("lets exactly one of many simultaneous senders through", async () => {
+    // As if 10 server processes logged the same kind of event at once.
+    const k = key();
+    const results = await Promise.all(Array.from({ length: 10 }, () => throttled(k, 60_000)));
+    expect(results.filter((t) => t === false)).toHaveLength(1);
+    expect(await redis().pTTL(`dg:alert:${k}`)).toBeGreaterThan(59_000);
+  });
+
+  it("lets the next one through once the window has passed", async () => {
+    const k = key();
+    expect(await throttled(k, 300)).toBe(false);
+    expect(await throttled(k, 300)).toBe(true);
+    await new Promise((r) => setTimeout(r, 400)); // Redis deleted the key
+    expect(await throttled(k, 300)).toBe(false);
+  });
+
+  it("falls back to memory if Redis goes away, so alerts still go out (and still throttle)", async () => {
+    redis().destroy();
+    const warn = console.warn;
+    const warnings = [];
+    console.warn = (m) => warnings.push(m);
+    try {
+      const k = key();
+      expect(await throttled(k, 60_000)).toBe(false);
+      expect(await throttled(k, 60_000)).toBe(true);
+      expect(warnings.join()).toMatch(/Redis unavailable/);
+    } finally {
+      console.warn = warn;
+    }
+    await disconnectRedis();
+    await connectRedis(url);
   });
 });

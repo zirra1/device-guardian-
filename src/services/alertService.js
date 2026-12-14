@@ -1,4 +1,5 @@
 import { prisma } from "../config/database.js";
+import { redis } from "../config/redis.js";
 import { decrypt, encrypt } from "../utils/crypto.js";
 import { HttpError } from "../utils/httpError.js";
 import { checkAlertUrl, safePost } from "../utils/safeHttp.js";
@@ -137,15 +138,45 @@ async function deliver(channel, url, alert) {
 
 // --- Turning events into alerts ---
 
+// Throttling: has this kind of alert (per user, event type and device) been
+// sent within the last `everyMs`?
+//
+// With Redis (REDIS_URL), one command answers it for every server process
+// at once: SET key 1 NX PX everyMs writes the key only if it doesn't exist
+// ("NX") and deletes it after everyMs ("PX"). Whichever process gets "OK"
+// sends the alert; the others get nothing back and skip it. Because the
+// check and the write are one step, two processes can't both win.
+//
+// Without Redis, or if Redis doesn't answer, a map in this process's memory
+// does the same job. During an outage that can mean one extra copy per
+// process, which beats losing an alert.
 const lastSent = new Map(); // "user:type:device" → time
 
-function throttled(key, everyMs) {
-  if (!everyMs) return false;
+function throttledInMemory(key, everyMs) {
   const now = Date.now();
   if (now - (lastSent.get(key) ?? -Infinity) < everyMs) return true;
   if (lastSent.size > 10_000) lastSent.clear(); // a crude cap; it only resets throttling
   lastSent.set(key, now);
   return false;
+}
+
+let lastRedisWarning = 0;
+
+export async function throttled(key, everyMs) {
+  if (!everyMs) return false;
+  const client = redis();
+  if (client) {
+    try {
+      const reply = await client.set(`dg:alert:${key}`, "1", { condition: "NX", expiration: { type: "PX", value: everyMs } });
+      return reply !== "OK";
+    } catch (err) {
+      if (Date.now() - lastRedisWarning > 30_000) {
+        lastRedisWarning = Date.now();
+        console.warn(`Alert throttling: Redis unavailable (${err.message}); using this process's memory until it's back`);
+      }
+    }
+  }
+  return throttledInMemory(key, everyMs);
 }
 
 // Called (without waiting) for every logged event. Never throws: a broken
@@ -161,7 +192,7 @@ export async function alertForEvent(event) {
       : null;
     const ctx = { event, device, name: device?.name ?? "A device" };
     if (rule.when && !rule.when(ctx)) return;
-    if (throttled(`${event.userId}:${event.type}:${event.deviceId ?? ""}`, rule.everyMs)) return;
+    if (await throttled(`${event.userId}:${event.type}:${event.deviceId ?? ""}`, rule.everyMs)) return;
 
     await deliver(user.alertChannel, decrypt(user.alertUrl), {
       event: event.type,

@@ -646,6 +646,13 @@ You get an alert when:
 | Someone tries to sign up with your email | normal | every hour |
 | Password changed, 2FA turned off, recovery code used | high/urgent | each time |
 
+With `REDIS_URL` set, the "repeats at most" limits are shared by every server
+process: each alert first runs `SET dg:alert:<user>:<event>:<device> 1 NX PX
+<window>`, which only succeeds if the key doesn't exist yet and deletes the
+key when the window ends, so exactly one process sends. Without Redis (or
+during a Redis outage) each process keeps its own list, which at worst means
+one extra copy per process, never a lost alert.
+
 Alerts never contain coordinates, codes or tokens: they say what happened and
 send you to the dashboard. If alerts are moved or turned off, the **old**
 destination gets a final message, so someone who got into your account can't
@@ -714,13 +721,12 @@ image is ~460 MB instead of ~840 MB.
 
 ## Known notes
 
-- Rate limits can be shared through Redis (see Security decisions). Two smaller
-  pieces still live in each server's memory: alert throttling (several
-  processes could each send one copy of a repeated alert) and the list of
-  laptops waiting on a long poll (a command queued through one process wakes
-  only laptops connected to that process; the others get it at their next
-  check-in, within a minute). Both could move to Redis when you run more than
-  one process.
+- Rate limits and alert throttling can be shared through Redis (see Security
+  decisions and "Alerts to you"). One piece still lives in each server's
+  memory: the list of laptops waiting on a long poll (a command queued through
+  one process wakes only laptops connected to that process; the others get it
+  at their next check-in, within a minute). It could move to Redis pub/sub
+  when you run more than one process.
 
 - FCM push was tested against a stand-in for Google's API, not real Firebase:
   that needs your own Firebase project (see "Instant commands on Android").
