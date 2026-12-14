@@ -698,15 +698,44 @@ so you can tell how long a device is likely to keep reporting.
 | Service   | What it does |
 |-----------|--------------|
 | `db`      | PostgreSQL 16, data in the `pgdata` volume, not exposed outside Docker |
-| `redis`   | Redis 7 for shared rate-limit counters; keeps nothing on disk (counters are short-lived), not exposed outside Docker |
+| `redis`   | Redis 7 for rate limits, alert throttling and long-poll wake-ups; keeps nothing on disk, not exposed outside Docker |
 | `migrate` | Runs `prisma migrate deploy` once (applies pending migrations, never resets), then exits |
-| `api`     | The server, started only after `migrate` succeeds; runs as a non-root user with a health check |
+| `api`     | The server, started only after `migrate` succeeds and `redis` is healthy; runs as a non-root user with a health check |
 
 ```bash
 cp .env.example .env        # fill in every value, including POSTGRES_PASSWORD
 docker compose up -d --build
 curl http://127.0.0.1:3000/health
+# {"status":"ok","database":"ok","redis":"ok"}
+docker compose logs api     # "Rate limits, alert throttling and wake-ups are shared through Redis"
 ```
+
+**Redis in this setup**
+
+- Compose sets `REDIS_URL=redis://redis:6379` for the `api` container, which
+  overrides any `REDIS_URL` in `.env`. You don't need to configure anything.
+- Redis has no password here because only the other containers can reach it
+  (there is no `ports:` entry). If you use a Redis outside Docker instead, put
+  its password in the URL and prefer TLS:
+  `rediss://:password@host:6380`.
+- Nothing is saved to disk on purpose: the data is short-lived (rate-limit
+  counts, "alert already sent" markers, wake-up messages). Restarting the
+  `redis` container just resets the rate limits and alert throttling early;
+  no accounts, devices or commands live there.
+- If Redis stops while the API runs, the API keeps serving requests: rate limits
+  are skipped and alert throttling falls back to memory until Redis is back,
+  then everything resumes by itself. Meanwhile `/health` answers `503` with
+  `"redis": "unreachable"`, so `docker compose ps` shows the `api` container as
+  **unhealthy**. That's your cue to check `docker compose logs redis`.
+- If Redis can't be reached when the API **starts**, the API exits with
+  `Can't connect to Redis (REDIS_URL)` and Docker restarts it until Redis is up.
+- To run without Redis (one API container is fine that way), delete the
+  `redis` service, plus the `REDIS_URL` line and the `redis:` entry under
+  `depends_on` in the `api` service. Everything then stays in the API's memory.
+- Redis is what makes **several API containers** safe: they share the same
+  limits, send each alert once, and wake each other's waiting laptops. To run
+  more than one, put a load balancer in front of them (the single
+  `127.0.0.1:3000` port mapping fits only one container).
 
 The API listens on `127.0.0.1:3000` only. Expose it through a reverse proxy
 that terminates HTTPS (e.g. Caddy or Nginx) and set `TRUST_PROXY=1`. Never
