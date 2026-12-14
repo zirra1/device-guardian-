@@ -111,6 +111,21 @@ Deleting a user cascades to their devices, commands and events. Devices are norm
 - Login and 2FA endpoints are **rate-limited** (login: 10 failed attempts per IP
   per 15 min; sign-up: 5 per IP per hour). Behind a reverse proxy, set
   `TRUST_PROXY` so limits apply to the real client IP.
+- **Rate-limit counters live in Redis** when `REDIS_URL` is set (Docker Compose
+  sets it), and in the server's memory otherwise. In memory, every server
+  process counts on its own and a restart resets the counts: three copies
+  behind a load balancer would give an attacker three times the attempts, and
+  restarting the server would wipe them. Redis is one shared, fast in-memory
+  store, so the limits hold across processes and restarts. Keys look like
+  `dg:rl:login:<ip>` and expire with their window.
+  - If Redis is unreachable **at startup**, the server stops with a message,
+    rather than run without the protection you configured.
+  - If it goes away **while running**, requests are allowed without limits
+    (logged every 30 seconds) instead of refused, so a Redis outage can't lock
+    you out of your own dashboard. Login stays protected by bcrypt's slowness
+    and by the per-account 2FA lockout, which is stored in PostgreSQL. The
+    client reconnects by itself and `/health` reports `redis: unreachable`
+    meanwhile.
 - **Duplicate emails** are blocked at three levels: the app normalises every
   email (Unicode NFKC, trim, lowercase) and only accepts plain ASCII, so
   `Me@X.com`, `ｍｅ@x.com` and look-alike letters from other alphabets can't
@@ -289,6 +304,7 @@ cp .env.example .env        # then edit the values
 npm run db:migrate          # apply migrations + generate the Prisma client
 npm run dev                 # start with auto-reload on http://localhost:3000
 npm test                    # needs PostgreSQL running (tests hit the real DB)
+TEST_REDIS_URL=redis://127.0.0.1:6379/15 npm test   # also runs the Redis tests (uses database 15)
 ```
 
 If a required variable is missing or malformed, the server refuses to start and
@@ -660,11 +676,12 @@ so you can tell how long a device is likely to keep reporting.
 
 ## Deployment (Docker)
 
-`docker-compose.yml` runs three containers:
+`docker-compose.yml` runs four containers:
 
 | Service   | What it does |
 |-----------|--------------|
 | `db`      | PostgreSQL 16, data in the `pgdata` volume, not exposed outside Docker |
+| `redis`   | Redis 7 for shared rate-limit counters; keeps nothing on disk (counters are short-lived), not exposed outside Docker |
 | `migrate` | Runs `prisma migrate deploy` once (applies pending migrations, never resets), then exits |
 | `api`     | The server, started only after `migrate` succeeds; runs as a non-root user with a health check |
 
@@ -697,9 +714,13 @@ image is ~460 MB instead of ~840 MB.
 
 ## Known notes
 
-- Rate-limit counters, alert throttling and the list of long-polling devices are
-  in memory, which is fine for one server process. With several instances, move
-  them to a shared store such as Redis.
+- Rate limits can be shared through Redis (see Security decisions). Two smaller
+  pieces still live in each server's memory: alert throttling (several
+  processes could each send one copy of a repeated alert) and the list of
+  laptops waiting on a long poll (a command queued through one process wakes
+  only laptops connected to that process; the others get it at their next
+  check-in, within a minute). Both could move to Redis when you run more than
+  one process.
 
 - FCM push was tested against a stand-in for Google's API, not real Firebase:
   that needs your own Firebase project (see "Instant commands on Android").

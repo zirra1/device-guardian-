@@ -17,6 +17,19 @@ services:
     restart: unless-stopped
     # No "ports:": the database is reachable only from the other containers.
 
+  # Shared rate-limit counters (see REDIS_URL). Counters are short-lived, so
+  # nothing is saved to disk; a restart only resets them.
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    # No "ports:": reachable only from the other containers.
+
   migrate:
     build: { context: ., target: migrate }
     environment:
@@ -33,6 +46,7 @@ services:
       PORT: 3000
       # Overrides the DATABASE_URL in .env, which points at localhost.
       DATABASE_URL: postgresql://guardian:${POSTGRES_PASSWORD}@db:5432/device_guardian
+      REDIS_URL: redis://redis:6379
     ports:
       # Only on this machine's loopback. Put a reverse proxy with HTTPS
       # (Caddy, Nginx...) in front and set TRUST_PROXY=1.
@@ -43,6 +57,7 @@ services:
       - ./secrets:/run/secrets/dg:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
     restart: unless-stopped
 
 volumes:
