@@ -33,9 +33,9 @@ const envSchema = z.object({
   // network (browsers allow Secure cookies on http://localhost anyway).
   COOKIE_SECURE: bool.optional(),
 
-  // Optional: share rate-limit counters between server processes (and keep
-  // them across restarts). Example: redis://localhost:6379. Use rediss://
-  // for TLS. Leave empty to keep them in memory.
+  // Optional: lets several server processes share rate limits (kept across
+  // restarts too), alert throttling and long-poll wake-ups. Example:
+  // redis://localhost:6379. Use rediss:// for TLS. Empty = all in memory.
   REDIS_URL: z.string().regex(/^rediss?:\/\//, "must start with redis:// or rediss://").optional(),
 
   BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),

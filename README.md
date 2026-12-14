@@ -571,9 +571,19 @@ a permanent connection (like a WebSocket) using plain HTTP requests, which
 work through every proxy and firewall, and the agent code barely changes.
 
 50 seconds stays under the 60-second idle limit of most reverse proxies (Nginx,
-Caddy, cloud load balancers). The list of waiting devices is kept in the server
-process's memory: fine for one server; with several, pass wake-ups between them
-with PostgreSQL `LISTEN/NOTIFY` or Redis. Against an older server without
+Caddy, cloud load balancers).
+
+A laptop's open request is held by whichever server process it reached. With
+several processes and `REDIS_URL` set, the process that queues a command also
+**publishes** the device ID on the Redis channel `dg:wake`; every process is
+**subscribed** to it and answers its own waiting laptop for that device
+(publish/subscribe: the sender doesn't need to know who's listening). In
+testing, a laptop waiting on one process heard about a command queued through
+another in about 15 ms. Each process ignores its own messages, since it already
+woke its own laptops directly. Android pushes are sent only by the process that
+queued the command, so a phone gets one push, not one per process. If Redis is
+down, laptops on other processes get the command at their next check-in
+(within a minute), and listening resumes by itself when Redis is back. Against an older server without
 `/wait`, the agent falls back to checking in every minute.
 
 ### Instant commands on Android (optional push)
@@ -721,12 +731,9 @@ image is ~460 MB instead of ~840 MB.
 
 ## Known notes
 
-- Rate limits and alert throttling can be shared through Redis (see Security
-  decisions and "Alerts to you"). One piece still lives in each server's
-  memory: the list of laptops waiting on a long poll (a command queued through
-  one process wakes only laptops connected to that process; the others get it
-  at their next check-in, within a minute). It could move to Redis pub/sub
-  when you run more than one process.
+- With `REDIS_URL` set, everything several server processes need to agree on
+  goes through Redis: rate limits, alert throttling and long-poll wake-ups.
+  Without it, a single process works the same with everything in memory.
 
 - FCM push was tested against a stand-in for Google's API, not real Firebase:
   that needs your own Firebase project (see "Instant commands on Android").

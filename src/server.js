@@ -3,6 +3,7 @@ import { env } from "./config/env.js";
 import { prisma } from "./config/database.js";
 import { startPushFromEnv } from "./services/pushService.js";
 import { connectRedis, disconnectRedis } from "./config/redis.js";
+import { startWakeSharing } from "./services/wakeService.js";
 
 // Optional Android push (FCM). A broken key file stops startup here, with a
 // clear message, rather than failing quietly on the first command.
@@ -17,7 +18,10 @@ try {
 // their store then. If it can't be reached at startup, stop with a clear
 // message rather than run with protection you think you have.
 try {
-  if (await connectRedis()) console.log("Rate limits are shared through Redis");
+  if (await connectRedis()) {
+    await startWakeSharing();
+    console.log("Rate limits, alert throttling and wake-ups are shared through Redis");
+  }
 } catch (err) {
   console.error(`Can't connect to Redis (REDIS_URL): ${err.message}`);
   process.exit(1);

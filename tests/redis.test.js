@@ -3,6 +3,7 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import { connectRedis, disconnectRedis, redis } from "../src/config/redis.js";
 import { throttled } from "../src/services/alertService.js";
+import { startWakeSharing, stopWakeSharing, waitForWake, wakeDevice } from "../src/services/wakeService.js";
 import { useTestEnv } from "./helpers.js";
 
 // Runs only with a Redis to test against, e.g.:
@@ -99,5 +100,53 @@ describe.skipIf(!url)("alert throttling in Redis", () => {
     }
     await disconnectRedis();
     await connectRedis(url);
+  });
+});
+
+describe.skipIf(!url)("long-poll wake-ups through Redis", () => {
+  let outside; // a separate connection, standing in for another server process
+  beforeAll(async () => {
+    await connectRedis(url);
+    await startWakeSharing();
+    outside = redis().duplicate();
+    await outside.connect();
+  });
+  afterAll(async () => {
+    stopWakeSharing();
+    await outside.close();
+    await disconnectRedis();
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 100));
+
+  it("wakes a laptop waiting here when another process queues its command", async () => {
+    const waiting = waitForWake("device-a", 5);
+    await outside.publish("dg:wake", JSON.stringify({ deviceId: "device-a", from: "another-process" }));
+    expect(await waiting).toBe(true);
+  });
+
+  it("tells the other processes when a command is queued here", async () => {
+    const heard = [];
+    const listener = outside.duplicate();
+    await listener.connect();
+    await listener.subscribe("dg:wake", (m) => heard.push(JSON.parse(m).deviceId));
+    wakeDevice({ id: "device-b", platform: "MACOS" });
+    await settle();
+    expect(heard).toEqual(["device-b"]);
+    await listener.close();
+  });
+
+  it("ignores its own messages coming back, so a laptop isn't woken twice", async () => {
+    const first = waitForWake("device-c", 5);
+    wakeDevice({ id: "device-c", platform: "MACOS" });
+    expect(await first).toBe(true); // woken directly, at once
+    // The laptop checks in and waits again; the echo from Redis must not wake it.
+    expect(await waitForWake("device-c", 0.5)).toBe(false);
+  });
+
+  it("ignores malformed messages and other devices", async () => {
+    const waiting = waitForWake("device-d", 0.5);
+    await outside.publish("dg:wake", "not json");
+    await outside.publish("dg:wake", JSON.stringify({ deviceId: "device-zzz", from: "x" }));
+    expect(await waiting).toBe(false);
   });
 });

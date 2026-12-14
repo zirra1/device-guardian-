@@ -1,8 +1,9 @@
 import { createClient } from "redis";
 import { env } from "./env.js";
 
-// Optional Redis connection, for state that every server process must share.
-// Today that's the rate-limit counters (middleware/rateLimit.js).
+// Optional Redis connection, for state that every server process must share:
+// rate-limit counters (middleware/rateLimit.js), alert throttling
+// (services/alertService.js) and long-poll wake-ups (services/wakeService.js).
 //
 // Why: with counters in each process's memory, running 3 copies of the
 // server behind a load balancer gives an attacker 3× the login attempts,
@@ -13,6 +14,7 @@ import { env } from "./env.js";
 // right for a single process (and for tests).
 
 let client = null;
+let subscriber = null;
 export const redis = () => client;
 
 export async function connectRedis(url = env.REDIS_URL) {
@@ -53,8 +55,22 @@ export async function connectRedis(url = env.REDIS_URL) {
   return client;
 }
 
+// Listening on a pub/sub channel needs a connection of its own: while
+// subscribed, a Redis connection can't run other commands. The second
+// connection is a copy of the first (same address and settings) and, like
+// it, reconnects and re-subscribes by itself after an outage.
+export async function subscribe(channel, onMessage) {
+  if (!client) throw new Error("Redis isn't connected");
+  if (!subscriber) {
+    subscriber = client.duplicate();
+    subscriber.on("error", () => {}); // the main connection already logs Redis trouble
+    await subscriber.connect();
+  }
+  await subscriber.subscribe(channel, onMessage);
+}
+
 export async function disconnectRedis() {
-  if (!client) return;
-  await client.close().catch(() => client.destroy());
+  for (const c of [subscriber, client]) if (c) await c.close().catch(() => c.destroy());
+  subscriber = null;
   client = null;
 }
